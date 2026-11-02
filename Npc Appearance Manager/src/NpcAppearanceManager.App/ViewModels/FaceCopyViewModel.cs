@@ -1,0 +1,371 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using System.Windows.Data;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using NpcAppearanceManager.Core.Settings;
+
+namespace NpcAppearanceManager.App.ViewModels;
+
+/// <summary>
+/// "Copy faces" (optional): gives an NPC (NPC 1) one of another NPC's (NPC 2) faces. NPC 1's list uses the same search
+/// and filters as Pick faces; NPC 2's has its own. NPCs changed in Pick faces are locked as NPC 1.
+/// </summary>
+public partial class FaceCopyViewModel : ObservableObject
+{
+    private readonly MainViewModel _main;
+    private CancellationTokenSource? _tileLoading;
+    private NpcRowViewModel? _amberSource;
+
+    public NpcChooserViewModel Chooser { get; }
+    public ListCollectionView TargetView { get; }
+    public ListCollectionView SourceView { get; }
+    public ObservableCollection<LookTileViewModel> Tiles { get; } = [];
+    public ObservableCollection<string> SourceModFilters { get; } = [];
+
+    /// <summary>The race dropdowns: only races that have NPCs in that list.</summary>
+    public ObservableCollection<string> TargetRaceFilters { get; } = [NpcChooserViewModel.AllRacesFilter];
+    public ObservableCollection<string> SourceRaceFilters { get; } = [NpcChooserViewModel.AllRacesFilter];
+
+    /// <summary>NPC 1: gets the face.</summary>
+    [ObservableProperty] private NpcRowViewModel? _target;
+
+    /// <summary>NPC 2: the face comes from it.</summary>
+    [ObservableProperty] private NpcRowViewModel? _source;
+
+    [ObservableProperty] private string _sourceSearch;
+    [ObservableProperty] private string _sourceModFilter;
+    [ObservableProperty] private bool _sourceShowSingleLook;
+    [ObservableProperty] private bool _sourceShowGenericNpcs;
+    [ObservableProperty] private bool _sourceShowDisabled;
+    [ObservableProperty] private bool _sourceShowPicksOnly;
+    [ObservableProperty] private string _sourceGenderFilter;
+    [ObservableProperty] private string _sourceRaceFilter;
+    [ObservableProperty] private string _summary = "";
+
+    public FaceCopyViewModel(MainViewModel main, NpcChooserViewModel chooser)
+    {
+        _main = main;
+        Chooser = chooser;
+        var s = main.Settings;
+        _sourceSearch = s.CopySearch;
+        _sourceShowSingleLook = s.CopyShowSingleLookNpcs;
+        _sourceShowGenericNpcs = s.CopyShowGenericNpcs;
+        _sourceShowDisabled = s.CopyShowDisabledOverhauls;
+        _sourceShowPicksOnly = s.CopyShowPicksOnly;
+        _sourceGenderFilter = NpcChooserViewModel.GenderFilterOrAll(s.CopyGenderFilter);
+        _sourceRaceFilter = chooser.RaceFilterOrAll(s.CopyRaceFilter);
+        chooser.FillModFilters(SourceModFilters, _sourceShowDisabled);
+        _sourceModFilter = s.CopyModFilter is { } f && SourceModFilters.Contains(f) ? f : NpcChooserViewModel.AllModsFilter;
+
+        // Nothing hides the NPC you have selected; here picks are also the NPCs a face was copied onto.
+        TargetView = chooser.NewView(o => o is NpcRowViewModel r && (r == Target || TargetMatches(r)));
+        SourceView = chooser.NewView(o => o is NpcRowViewModel r && (r == Source || SourceMatches(r)));
+        chooser.FilterChanged += () => { RedrawTarget(); FillTargetRaces(); };
+        chooser.PicksChanged += () => { if (SourceShowPicksOnly) RefreshSource(); FillTargetRaces(); };
+        FillTargetRaces();
+        FillSourceRaces();
+
+        // The NPC 1 and NPC 2 you had last time.
+        var selections = main.Selections;
+        Target = chooser.Rows.FirstOrDefault(r => string.Equals(r.Entry.FormKey.ToString(), selections.LastCopyTarget, StringComparison.OrdinalIgnoreCase) && !r.IsLocked);
+        if (chooser.Rows.FirstOrDefault(r => string.Equals(r.Entry.FormKey.ToString(), selections.LastCopySource, StringComparison.OrdinalIgnoreCase)) is { } source && source != Target)
+            Source = source;
+        UpdateSummary();
+        _started = true;
+    }
+
+    // Clicking NPC 1 here also selects it in Pick faces (not at start-up, which would replace the NPC you had there).
+    private bool _started;
+
+    /// <summary>The left side's width (the divider you drag), kept.</summary>
+    public GridLength ListWidth
+    {
+        get => new(Math.Max(400, _main.Settings.CopyListsWidth));
+        set { _main.Settings.CopyListsWidth = value.Value; _main.SaveSettingsSoon(); }
+    }
+
+    /// <summary>How far down each list is scrolled, kept.</summary>
+    public double TargetScroll
+    {
+        get => _main.Settings.CopyTargetScroll;
+        set { _main.Settings.CopyTargetScroll = value; _main.SaveSettingsSoon(); }
+    }
+
+    public double SourceScroll
+    {
+        get => _main.Settings.CopySourceScroll;
+        set { _main.Settings.CopySourceScroll = value; _main.SaveSettingsSoon(); }
+    }
+
+    /// <summary>Opening the step: as you left it, unless NPC 1 got locked by a pick in Pick faces meanwhile.</summary>
+    public void Start()
+    {
+        if (Target is { IsLocked: true }) Target = null;
+        ShowCopySource(); // a copy may have been removed in Pick faces
+        RedrawTarget();
+        RefreshSource();
+        ShowTiles();
+        UpdateSummary();
+    }
+
+    partial void OnTargetChanged(NpcRowViewModel? oldValue, NpcRowViewModel? newValue)
+    {
+        if (_redrawingTarget) return;
+        // A locked NPC can't be NPC 1 (also when reached with the keyboard).
+        if (newValue is { IsLocked: true })
+        {
+            Application.Current.Dispatcher.BeginInvoke(() => Target = oldValue is { IsLocked: false } ? oldValue : null);
+            return;
+        }
+        if (oldValue != null) oldValue.IsCopyTarget = false;
+        if (newValue != null) newValue.IsCopyTarget = true;
+        if (_started && newValue != null) Chooser.SelectedNpc = newValue;
+        // NPC 1 with a copied face: the NPC it came from is picked as NPC 2, showing that face. Otherwise no faces
+        // show until NPC 2 is picked.
+        Source = newValue?.Copy?.From;
+        if (_started && Source != null) ScrollToSourceRequested?.Invoke();
+        ShowCopySource();
+        if (oldValue != null && !TargetMatches(oldValue) || newValue != null && !TargetView.Contains(newValue)) { RedrawTarget(); FillTargetRaces(); } // NPC 1 kept for being selected goes
+        ShowTiles();
+        ResetPickCommand.NotifyCanExecuteChanged();
+        _main.Selections.LastCopyTarget = newValue?.Entry.FormKey.ToString();
+        _main.SaveSettingsSoon();
+    }
+
+    partial void OnSourceChanged(NpcRowViewModel? oldValue, NpcRowViewModel? newValue)
+    {
+        if (_redrawingSource) return;
+        // NPC 1 itself can't be NPC 2: giving an NPC its own face is what Pick faces is for.
+        if (newValue != null && newValue == Target)
+        {
+            Application.Current.Dispatcher.BeginInvoke(() => Source = oldValue != Target ? oldValue : null);
+            return;
+        }
+        // NPC 2 stays in the list while it's selected, whatever the search and filters say; the one before it goes if it doesn't fit.
+        if (oldValue != null && !SourceMatches(oldValue) || newValue != null && !SourceView.Contains(newValue)) RefreshSource();
+        ShowTiles();
+        _main.Selections.LastCopySource = newValue?.Entry.FormKey.ToString();
+        _main.SaveSettingsSoon();
+    }
+
+    /// <summary>The NPC whose face the selected NPC 1 has is amber in NPC 2's list.</summary>
+    private void ShowCopySource()
+    {
+        var source = Target?.Copy?.From;
+        if (source == _amberSource) return;
+        if (_amberSource != null) _amberSource.IsCopySource = false;
+        if (source != null) source.IsCopySource = true;
+        _amberSource = source;
+    }
+
+    private void ShowTiles()
+    {
+        _tileLoading?.Cancel();
+        Tiles.Clear();
+        if (Source == null) return;
+        _tileLoading = new CancellationTokenSource();
+        var chosen = Target?.Copy is { } copy && copy.From == Source ? copy.Face : null;
+        foreach (var tile in Chooser.MakeTiles(Source, chosen, CopyFace)) Tiles.Add(tile);
+        Chooser.LoadTiles(Tiles.ToList(), _tileLoading.Token);
+    }
+
+    /// <summary>Shows a face copied onto <paramref name="target"/> (from a favorite): NPC 1 is it, NPC 2 the NPC the face came from.</summary>
+    public void ShowCopy(NpcRowViewModel target)
+    {
+        // Both NPCs are selected and their lists go to them; the searches and filters stay as they are (a selected NPC
+        // stays in its list whatever they say).
+        Target = target;
+        GoToCopySource();
+        RedrawTarget();
+        RefreshSource();
+        if (ScrollToPickedRequested != null) ScrollToPickedRequested();
+        else _scrollOnShow = true; // the step isn't open yet: it scrolls when it opens
+    }
+
+    private bool _scrollOnShow;
+
+    /// <summary>Copy faces just opened for a face copied from a favorite: the lists should go to both NPCs (once).</summary>
+    public bool TakeScrollOnShow()
+    {
+        var scroll = _scrollOnShow;
+        _scrollOnShow = false;
+        return scroll;
+    }
+
+    /// <summary>A click on the face that's already NPC 1's: each list scrolls to its NPC (if it isn't on screen).</summary>
+    public event Action? ScrollToPickedRequested;
+
+    /// <summary>NPC 1 was just selected and has a copied face: NPC 2's list scrolls to the NPC it came from (if it isn't on screen).</summary>
+    public event Action? ScrollToSourceRequested;
+
+    /// <summary>A click on an NPC 1 with a copied face: NPC 2 is the NPC it came from again (also when NPC 1 was selected already).</summary>
+    public void GoToCopySource()
+    {
+        if (Target?.Copy is { } copy && Source != copy.From) Source = copy.From;
+    }
+
+    /// <summary>A click on one of NPC 2's faces: NPC 1 gets it.</summary>
+    private void CopyFace(LookTileViewModel tile)
+    {
+        if (Target == null || Source == null) return;
+        var owner = Application.Current.MainWindow!;
+        if (tile.IsUnavailable)
+        {
+            MessageBox.Show(owner, tile.UnavailableMessage, AppSettings.AppName);
+            return;
+        }
+        if (tile.IsSelected) // NPC 1's copied face already: both lists go to their NPCs
+        {
+            ScrollToPickedRequested?.Invoke();
+            return;
+        }
+        if (tile.Kind == TileKind.Missing) return; // NPC 1's copied face already, its mod not installed anymore
+        var key = tile.Key;
+        if (tile.OnlineLook == null && Source.CopyableLook(key) == null)
+        {
+            MessageBox.Show(owner, "In the game this NPC gets a random face each time it appears, so there's no single face to copy.", AppSettings.AppName);
+            return;
+        }
+        Chooser.SetCopy(Target, (Source, key));
+        foreach (var t in Tiles) t.IsSelected = t == tile;
+        ShowCopySource();
+        ResetPickCommand.NotifyCanExecuteChanged();
+        UpdateSummary();
+    }
+
+    partial void OnSourceSearchChanged(string value)
+    {
+        RefreshSource();
+        _main.Settings.CopySearch = value;
+        _main.SaveSettingsSoon();
+    }
+
+    partial void OnSourceModFilterChanged(string value)
+    {
+        RefreshSource();
+        _main.Settings.CopyModFilter = value;
+        _main.SaveSettings();
+    }
+
+    partial void OnSourceShowGenericNpcsChanged(bool value)
+    {
+        RefreshSource();
+        _main.Settings.CopyShowGenericNpcs = value;
+        _main.SaveSettings();
+    }
+
+    partial void OnSourceShowSingleLookChanged(bool value)
+    {
+        RefreshSource();
+        _main.Settings.CopyShowSingleLookNpcs = value;
+        _main.SaveSettings();
+    }
+
+    partial void OnSourceShowPicksOnlyChanged(bool value)
+    {
+        RefreshSource();
+        _main.Settings.CopyShowPicksOnly = value;
+        _main.SaveSettings();
+    }
+
+    partial void OnSourceGenderFilterChanged(string value)
+    {
+        RefreshSource();
+        _main.Settings.CopyGenderFilter = value;
+        _main.SaveSettings();
+    }
+
+    partial void OnSourceRaceFilterChanged(string value)
+    {
+        RefreshSource();
+        _main.Settings.CopyRaceFilter = value;
+        _main.SaveSettings();
+    }
+
+    partial void OnSourceShowDisabledChanged(bool value)
+    {
+        var current = SourceModFilter;
+        Chooser.FillModFilters(SourceModFilters, value);
+        SourceModFilter = SourceModFilters.Contains(current) ? current : NpcChooserViewModel.AllModsFilter;
+        _main.Settings.CopyShowDisabledOverhauls = value;
+        _main.SaveSettings();
+        RefreshSource(); // NPCs from disabled mods show or hide too
+    }
+
+    // A list that's redrawn reports a selection of nothing for a moment: that isn't a choice of yours, so the NPC is put back.
+    private bool _redrawingTarget;
+    private bool _redrawingSource;
+
+    private void RedrawTarget()
+    {
+        var keep = Target;
+        _redrawingTarget = true;
+        try { TargetView.Refresh(); }
+        finally { _redrawingTarget = false; }
+        if (Target != keep) Target = keep;
+    }
+
+    private void RefreshSource()
+    {
+        var keep = Source;
+        _redrawingSource = true;
+        try { SourceView.Refresh(); }
+        finally { _redrawingSource = false; }
+        if (Source != keep) Source = keep;
+        FillSourceRaces();
+    }
+
+    private void FillSourceRaces() => Chooser.FillRaces(SourceRaceFilters,
+        r => r == Source || NpcChooserViewModel.Matches(r, SourceSearch, SourceModFilter, SourceShowSingleLook, SourceShowDisabled,
+            SourceShowPicksOnly, withCopies: true, gender: SourceGenderFilter, showGeneric: SourceShowGenericNpcs, withSources: true), SourceRaceFilter);
+
+    private bool SourceMatches(NpcRowViewModel r) => NpcChooserViewModel.Matches(r, SourceSearch, SourceModFilter, SourceShowSingleLook, SourceShowDisabled,
+        SourceShowPicksOnly, withCopies: true, gender: SourceGenderFilter, race: SourceRaceFilter, showGeneric: SourceShowGenericNpcs, withSources: true);
+
+    private bool TargetMatches(NpcRowViewModel r) => NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.ShowSingleLook, Chooser.ShowDisabledOverhauls,
+        Chooser.ShowPicksOnly, withCopies: true, gender: Chooser.GenderFilter, race: Chooser.RaceFilter, showGeneric: Chooser.ShowGenericNpcs);
+
+    private void FillTargetRaces() => Chooser.FillRaces(TargetRaceFilters,
+        r => r == Target || NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.ShowSingleLook, Chooser.ShowDisabledOverhauls,
+            Chooser.ShowPicksOnly, withCopies: true, gender: Chooser.GenderFilter, showGeneric: Chooser.ShowGenericNpcs), Chooser.RaceFilter);
+
+    private void UpdateSummary()
+    {
+        var copied = Chooser.CopiedCount;
+        Summary = copied == 1 ? "1 face copied" : $"{copied:N0} faces copied";
+    }
+
+    /// <summary>Takes the copied face off NPC 1 (its pick in Pick faces applies again).</summary>
+    [RelayCommand(CanExecute = nameof(CanResetPick))]
+    private void ResetPick()
+    {
+        if (Target == null) return;
+        Chooser.SetCopy(Target, null);
+        foreach (var t in Tiles) t.IsSelected = false;
+        ShowCopySource();
+        ResetPickCommand.NotifyCanExecuteChanged();
+        UpdateSummary();
+    }
+
+    private bool CanResetPick() => Target?.HasCopy == true;
+
+    /// <summary>Takes every copied face off (after asking) and starts the step afresh. Picks in Pick faces and names stay.</summary>
+    [RelayCommand]
+    private void ResetPicks()
+    {
+        var copied = Chooser.Rows.Where(r => r.HasCopy).ToList();
+        var answer = MessageBox.Show(Application.Current.MainWindow!,
+            $"Are you sure? This takes off every copied face ({copied.Count:N0} NPCs). Your picks in step 1 and your names stay.",
+            AppSettings.AppName, MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes) return;
+        foreach (var row in copied) Chooser.SetCopy(row, null);
+        Target = null;
+        Source = null;
+        ShowCopySource();
+        ResetPickCommand.NotifyCanExecuteChanged();
+        UpdateSummary();
+    }
+
+    [RelayCommand] private void Next() => _main.ShowPage(Page.Build);
+}

@@ -1,0 +1,48 @@
+<Window x:Class="NpcAppearanceManager.App.Views.AddOnsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Add-ons" Width="520" SizeToContent="Height" MinWidth="380" MaxHeight="640"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResize"
+        Background="{StaticResource WindowBrush}" Foreground="{StaticResource TextBrush}" FontFamily="Segoe UI" FontSize="13">
+    <DockPanel Margin="20,18,20,16">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <TextBlock x:Name="Heading" Text="Use these mods with your faces?" Style="{StaticResource Title}" />
+            <TextBlock x:Name="Explanation" Style="{StaticResource Muted}"
+                       Text="These mods change faces you picked, NAM can't tell if they're add-ons for them. Tick the ones you know are your face mod's add-ons." />
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Content="Cancel" IsCancel="True" Click="Cancel" />
+            <Button x:Name="OkButton" Content="Save" IsDefault="True" Style="{StaticResource PrimaryButton}" Padding="22,7" Margin="8,0,0,0" Click="Save" />
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="Groups">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                                CornerRadius="6" Padding="14,10,14,8" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Muted}" FontSize="12" Text="Faces from" />
+                                <TextBlock Text="{Binding FaceMod}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                <ItemsControl ItemsSource="{Binding Options}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox IsChecked="{Binding IsTicked}" Margin="0,4,0,4" VerticalContentAlignment="Center">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                                                    <Border Style="{StaticResource Tag}" Margin="0,3,0,0" HorizontalAlignment="Left" ToolTip="{Binding Note}"
+                                                            Visibility="{Binding Note, Converter={StaticResource NullToCollapsed}}">
+                                                        <TextBlock Text="Probably not an add-on" FontSize="11" Foreground="{StaticResource MutedTextBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                            </CheckBox>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

@@ -1,0 +1,54 @@
+using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
+using NpcAppearanceManager.Core.Build;
+
+namespace NpcAppearanceManager.App.Views;
+
+public sealed partial class AddOnOption(string key, string name, bool isTicked, string? note = null) : ObservableObject
+{
+    public string Key { get; } = key;
+    public string Name { get; } = name;
+
+    /// <summary>Why it's probably not an add-on, shown on its tag (null: no tag).</summary>
+    public string? Note { get; } = note;
+    [ObservableProperty] private bool _isTicked = isTicked;
+}
+
+public sealed class AddOnGroupView(string faceMod, IReadOnlyList<AddOnOption> options)
+{
+    public string FaceMod { get; } = faceMod;
+    public IReadOnlyList<AddOnOption> Options { get; } = options;
+
+}
+
+/// <summary>
+/// Save's question: mods that change the faces you picked, which NAM couldn't link to their face mod. Tick the ones to use.
+/// With <c>editing</c>, the add-ons you answered before, from Summary's "Add-ons", to change your answers.
+/// </summary>
+public partial class AddOnsWindow : Window
+{
+    private readonly List<AddOnGroupView> _groups;
+
+    public AddOnsWindow(IReadOnlyList<AddOnGroup> asked, IReadOnlyCollection<string> ticked, bool editing = false)
+    {
+        InitializeComponent();
+        if (editing)
+        {
+            Heading.Text = "Your add-ons";
+            Explanation.Text = "Mods NAM asked you about. Ticked ones are used with your faces. Save again to apply changes.";
+            OkButton.Content = "Done";
+        }
+        _groups = asked.Select(g => new AddOnGroupView(g.FaceMod, g.AddOns
+            .Select(a => new AddOnOption(AddOnScan.Key(g.FaceMod, a), a, ticked.Contains(AddOnScan.Key(g.FaceMod, a)),
+                g.LikeAnotherFace.Contains(a) ? "Its plugin has another face mod's look for this NPC." : null)).ToList())).ToList();
+        Groups.ItemsSource = _groups;
+        SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
+    }
+
+    /// <summary>The add-ons ticked, each as <see cref="AddOnScan.Key"/>.</summary>
+    public IEnumerable<string> Ticked => _groups.SelectMany(g => g.Options).Where(o => o.IsTicked).Select(o => o.Key);
+
+    private void Save(object sender, RoutedEventArgs e) => DialogResult = true;
+
+    private void Cancel(object sender, RoutedEventArgs e) => DialogResult = false;
+}

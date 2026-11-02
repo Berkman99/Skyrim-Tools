@@ -1,0 +1,173 @@
+<UserControl x:Class="NpcAppearanceManager.App.Views.BuildView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <!-- One face: its picture in a rounded frame, with its name and mod under it (like Pick faces' cards) -->
+        <DataTemplate x:Key="Face">
+            <Border Width="124" Height="152" CornerRadius="4" Background="{StaticResource PictureBackBrush}">
+                <Grid>
+                    <Border CornerRadius="4">
+                        <Border.Background>
+                            <ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill" />
+                        </Border.Background>
+                    </Border>
+                    <TextBlock Text="{Binding PictureStatus}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" TextAlignment="Center"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8"
+                               Visibility="{Binding PictureStatus, Converter={StaticResource NullToCollapsed}}" />
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <!-- Face now, an arrow, the new face: one card per NPC -->
+        <DataTemplate x:Key="Entry">
+            <Border Margin="0,0,12,12" Padding="10" CornerRadius="6" BorderThickness="1"
+                    BorderBrush="{StaticResource BorderBrush}" Background="{StaticResource SurfaceBrush}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="124" />
+                        <ColumnDefinition Width="40" />
+                        <ColumnDefinition Width="124" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <ContentControl Content="{Binding Before}" ContentTemplate="{StaticResource Face}" />
+                        <TextBlock Text="{Binding BeforeName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="2,8,2,0"
+                                   ToolTip="{Binding BeforeName}" />
+                    </StackPanel>
+                    <Path Grid.Column="1" Data="M 0,8 L 18,8 M 11,1 L 18,8 L 11,15" Stroke="{StaticResource AccentBrush}" StrokeThickness="2"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,68,0,0" />
+                    <StackPanel Grid.Column="2">
+                        <ContentControl Content="{Binding After}" ContentTemplate="{StaticResource Face}" />
+                        <!-- The new name in amber, or the NPC's own name (not renamed) -->
+                        <TextBlock FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   Margin="2,8,2,0" Text="{Binding ShownName}" ToolTip="{Binding ShownName}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsRenamed}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding AfterMod}" Style="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                   Margin="2,2,2,0" ToolTip="{Binding AfterMod}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <ItemsPanelTemplate x:Key="Wrap">
+            <WrapPanel />
+        </ItemsPanelTemplate>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Summary" Style="{StaticResource Title}" />
+
+        <!-- Step 1's changes on the left, step 2's on the right -->
+        <Grid Grid.Row="1" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="24" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="{Binding PickedTitle}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Picked}" ItemTemplate="{StaticResource Entry}" ItemsPanel="{StaticResource Wrap}" />
+                </ScrollViewer>
+            </DockPanel>
+            <DockPanel Grid.Column="2">
+                <TextBlock DockPanel.Dock="Top" Text="{Binding CopiedTitle}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Copied}" ItemTemplate="{StaticResource Entry}" ItemsPanel="{StaticResource Wrap}" />
+                </ScrollViewer>
+            </DockPanel>
+        </Grid>
+
+        <StackPanel Grid.Row="2" Margin="0,12,0,0">
+            <!-- Picked faces from mods that aren't installed: Save waits for them -->
+            <StackPanel Margin="0,0,0,12" Visibility="{Binding ToInstall.Count, Converter={StaticResource NullToCollapsed}}">
+                <TextBlock Text="Install these first" FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}"
+                           ToolTip="You picked faces from these mods, but they aren't installed. Install them, then open this tool again. Your picks stay." />
+                <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
+                    <ItemsControl ItemsSource="{Binding ToInstall}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,2,0,6">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="I've installed it" Command="{Binding MarkInstalledCommand}" Margin="8,0,0,0" Padding="8,2"
+                                                ToolTip="You copied this mod into Data: these NPCs use the face that's in Data now"
+                                                Visibility="{Binding CanMarkInstalled, Converter={StaticResource BoolToVisibility}}" />
+                                        <Button DockPanel.Dock="Right" Content="Open page" Command="{Binding OpenCommand}" Margin="12,0,0,0" Padding="8,2"
+                                                Visibility="{Binding HasUrl, Converter={StaticResource BoolToVisibility}}" />
+                                        <TextBlock DockPanel.Dock="Right" Text="Link not found: reinstall it or pick another." Foreground="{StaticResource WarningBrush}"
+                                                   VerticalAlignment="Center" Margin="12,0,0,0" Visibility="{Binding ShowsNoLink, Converter={StaticResource BoolToVisibility}}" />
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Details}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding NpcList}" Style="{StaticResource Muted}" FontSize="11" Margin="12,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+
+            <!-- SKSE or Address Library missing -->
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10" Visibility="{Binding Missing.Count, Converter={StaticResource NullToCollapsed}}">
+                <TextBlock Text="NAM needs SKSE and Address Library for SKSE Plugins to show your picks in game." Foreground="{StaticResource WarningBrush}"
+                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                <ItemsControl ItemsSource="{Binding Missing}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" Margin="16,0,0,0">
+                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                                <Button Content="Open page" Command="{Binding OpenCommand}" Margin="8,0,0,0" Padding="8,2" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            <!-- NAM's game part isn't installed -->
+            <TextBlock Text="NAM SKSE not found. Please install NAM with your mod manager." Foreground="{StaticResource WarningBrush}" Margin="0,0,0,10" TextWrapping="Wrap"
+                       Visibility="{Binding NamSkseMissing, Converter={StaticResource BoolToVisibility}}" />
+
+            </StackPanel>
+
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right">
+                    <TextBlock Text="Saved." Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Right" Margin="0,0,0,6"
+                               Visibility="{Binding JustSaved, Converter={StaticResource BoolToVisibility}}" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Back" Command="{Binding BackCommand}" Margin="0" />
+                        <Button Content="Add-ons" Command="{Binding EditAddOnsCommand}" Margin="8,0,0,0"
+                                IsEnabled="{Binding HasAddOnAnswers}" ToolTip="Change which mods are used as add-ons for your faces" ToolTipService.ShowOnDisabled="True" />
+                        <Button Content="Save" Style="{StaticResource PrimaryButton}" Command="{Binding SaveCommand}" Padding="22,7" Margin="8,0,0,0" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="You have unsaved changes." Foreground="{StaticResource WarningBrush}"
+                               Visibility="{Binding HasUnsaved, Converter={StaticResource BoolToVisibility}}" />
+                    <TextBlock Text="Install the mods listed above first." Foreground="{StaticResource WarningBrush}"
+                               Visibility="{Binding ToInstall.Count, Converter={StaticResource NullToCollapsed}}" />
+                    <TextBlock Text="{Binding ProgressText}" Style="{StaticResource Muted}"
+                               Visibility="{Binding ProgressText, Converter={StaticResource NullToCollapsed}}" />
+                    <TextBlock Text="{Binding SavedMessage}" Style="{StaticResource Muted}" TextWrapping="Wrap"
+                               Visibility="{Binding SavedMessage, Converter={StaticResource NullToCollapsed}}" />
+                </StackPanel>
+            </DockPanel>
+            <ProgressBar IsIndeterminate="True" Height="4" Margin="0,8,0,0" Visibility="{Binding IsSaving, Converter={StaticResource BoolToVisibility}}" />
+        </StackPanel>
+    </Grid>
+</UserControl>
