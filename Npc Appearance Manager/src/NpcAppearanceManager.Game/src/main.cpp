@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "Files/Redirect.h"
+#include "Log/Trail.h"
 #include "Picks/Picks.h"
 #include "Picks/Voices.h"
 
@@ -18,7 +19,7 @@ namespace
         return folder ? std::optional(*folder / std::format("{}.log", NAM::kName)) : std::nullopt;
     }
 
-    void StartLog()
+    void StartLog(const SKSE::LoadInterface* a_skse)
     {
         const auto file = LogFile();
         if (!file) {
@@ -35,7 +36,9 @@ namespace
         log->flush_on(spdlog::level::info);
         spdlog::set_default_logger(std::move(log));
         spdlog::set_pattern("[%Y-%m-%d %H:%M:%S] [game] %v");
-        SKSE::log::info("==== Skyrim started ====");
+        // Which Skyrim and SKSE, for bug reports.
+        SKSE::log::info("==== Skyrim {} started · SKSE {} ====", REL::Module::get().version().string("."sv),
+            REL::Version::unpack(a_skse->SKSEVersion()).string("."sv));
     }
 
     consteval SKSE::PluginVersionData VersionData()
@@ -65,12 +68,20 @@ SKSE_EXPORT bool SKSEPlugin_Query(SKSE::QueryInterface*, SKSE::PluginInfo* a_inf
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
     SKSE::Init(a_skse);
-    StartLog();
-    SKSE::log::info("{} {}.{}.{} loading.", NAM::kName, NAM::kVersionMajor, NAM::kVersionMinor, NAM::kVersionPatch);
+    StartLog(a_skse);
+    // The last steps of a run that crashed go into NAM.log now; this run's steps are kept from here on.
+    if (const auto file = LogFile()) {
+        NAM::Trail::Start(file->parent_path());
+    }
 
+    // Each step says when it starts, so the last line before a crash names the step it happened in.
     SKSE::AllocTrampoline(1 << 6);
+    SKSE::log::info("Hooking face file loading...");
     NAM::Files::Redirect::Install();
+    SKSE::log::info("Hooking line sounds...");
     NAM::Voices::Install();
+    SKSE::log::info("Reading the picks list...");
     NAM::Picks::Start();
+    SKSE::log::info("Waiting for Skyrim to load its plugins.");
     return true;
 }

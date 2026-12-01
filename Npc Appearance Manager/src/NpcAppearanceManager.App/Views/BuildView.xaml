@@ -61,6 +61,40 @@
         <ItemsPanelTemplate x:Key="Wrap">
             <WrapPanel />
         </ItemsPanelTemplate>
+
+        <!-- A folded line: ▸ when closed, ▾ when open; a click opens or closes it -->
+        <Style x:Key="Fold" TargetType="ToggleButton">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,4,0,8" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <TextBlock x:Name="Arrow" Text="▸" Width="16" Foreground="{TemplateBinding Foreground}" />
+                            <TextBlock Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Arrow" Property="Text" Value="▾" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- One toggled mod: its folded line, and its NPCs' cards when open -->
+        <DataTemplate x:Key="Group">
+            <StackPanel>
+                <ToggleButton Style="{StaticResource Fold}" IsChecked="{Binding IsOpen}" Content="{Binding Header}"
+                              Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                <ItemsControl ItemsSource="{Binding Entries}" ItemTemplate="{StaticResource Entry}" ItemsPanel="{StaticResource Wrap}" Margin="16,0,0,0"
+                              Foreground="{StaticResource TextBrush}" Visibility="{Binding IsOpen, Converter={StaticResource BoolToVisibility}}" />
+            </StackPanel>
+        </DataTemplate>
     </UserControl.Resources>
 
     <Grid>
@@ -82,7 +116,21 @@
             <DockPanel>
                 <TextBlock DockPanel.Dock="Top" Text="{Binding PickedTitle}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <ItemsControl ItemsSource="{Binding Picked}" ItemTemplate="{StaticResource Entry}" ItemsPanel="{StaticResource Wrap}" />
+                    <StackPanel>
+                        <!-- Your own picks first -->
+                        <ItemsControl ItemsSource="{Binding Picked}" ItemTemplate="{StaticResource Entry}" ItemsPanel="{StaticResource Wrap}" />
+                        <!-- Then NPCs changed by Pick mods' toggles, folded: "Use mod" (teal) and "Don't use mod" (red), one line per mod inside -->
+                        <StackPanel Visibility="{Binding HasUseGroups, Converter={StaticResource BoolToVisibility}}">
+                            <ToggleButton Style="{StaticResource Fold}" IsChecked="{Binding IsUseOpen}" Content="Use mod" Foreground="{StaticResource TealBrush}" />
+                            <ItemsControl ItemsSource="{Binding UseGroups}" ItemTemplate="{StaticResource Group}" Foreground="{StaticResource TealBrush}" Margin="16,0,0,0"
+                                          Visibility="{Binding IsUseOpen, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding HasDontUseGroups, Converter={StaticResource BoolToVisibility}}">
+                            <ToggleButton Style="{StaticResource Fold}" IsChecked="{Binding IsDontUseOpen}" Content="Don't use mod" Foreground="{StaticResource RedToggleBrush}" />
+                            <ItemsControl ItemsSource="{Binding DontUseGroups}" ItemTemplate="{StaticResource Group}" Foreground="{StaticResource RedToggleBrush}" Margin="16,0,0,0"
+                                          Visibility="{Binding IsDontUseOpen, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                    </StackPanel>
                 </ScrollViewer>
             </DockPanel>
             <DockPanel Grid.Column="2">

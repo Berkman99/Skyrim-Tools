@@ -14,11 +14,18 @@ public sealed partial class AddOnOption(string key, string name, bool isTicked, 
     [ObservableProperty] private bool _isTicked = isTicked;
 }
 
-public sealed class AddOnGroupView(string faceMod, IReadOnlyList<AddOnOption> options)
+/// <summary>One face mod's card: its likely add-ons, then the ones that probably aren't, folded.</summary>
+public sealed partial class AddOnGroupView(string faceMod, IReadOnlyList<AddOnOption> options) : ObservableObject
 {
     public string FaceMod { get; } = faceMod;
     public IReadOnlyList<AddOnOption> Options { get; } = options;
+    public IReadOnlyList<AddOnOption> Likely { get; } = options.Where(o => o.Note == null).ToList();
+    public IReadOnlyList<AddOnOption> Unlikely { get; } = options.Where(o => o.Note != null).ToList();
+    public bool HasUnlikely => Unlikely.Count > 0;
+    public string UnlikelyHeader => $"Probably not add-ons ({Unlikely.Count})";
 
+    /// <summary>The folded line is open (it starts open when one of them is ticked).</summary>
+    [ObservableProperty] private bool _isUnlikelyOpen = options.Any(o => o.Note != null && o.IsTicked);
 }
 
 /// <summary>

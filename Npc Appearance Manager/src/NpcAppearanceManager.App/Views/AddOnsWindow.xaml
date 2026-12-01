@@ -4,6 +4,14 @@
         Title="Add-ons" Width="520" SizeToContent="Height" MinWidth="380" MaxHeight="640"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResize"
         Background="{StaticResource WindowBrush}" Foreground="{StaticResource TextBrush}" FontFamily="Segoe UI" FontSize="13">
+    <Window.Resources>
+        <!-- One mod: tick it to use it with the face mod's faces -->
+        <DataTemplate x:Key="Option">
+            <CheckBox IsChecked="{Binding IsTicked}" Margin="0,4,0,4" VerticalContentAlignment="Center">
+                <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+            </CheckBox>
+        </DataTemplate>
+    </Window.Resources>
     <DockPanel Margin="20,18,20,16">
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
             <TextBlock x:Name="Heading" Text="Use these mods with your faces?" Style="{StaticResource Title}" />
@@ -23,21 +31,28 @@
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Muted}" FontSize="12" Text="Faces from" />
                                 <TextBlock Text="{Binding FaceMod}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6" />
-                                <ItemsControl ItemsSource="{Binding Options}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <CheckBox IsChecked="{Binding IsTicked}" Margin="0,4,0,4" VerticalContentAlignment="Center">
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
-                                                    <Border Style="{StaticResource Tag}" Margin="0,3,0,0" HorizontalAlignment="Left" ToolTip="{Binding Note}"
-                                                            Visibility="{Binding Note, Converter={StaticResource NullToCollapsed}}">
-                                                        <TextBlock Text="Probably not an add-on" FontSize="11" Foreground="{StaticResource MutedTextBrush}" />
-                                                    </Border>
+                                <ItemsControl ItemsSource="{Binding Likely}" ItemTemplate="{StaticResource Option}" />
+                                <!-- Mods that probably aren't add-ons (their plugin has another face mod's look for the NPC), folded -->
+                                <StackPanel Visibility="{Binding HasUnlikely, Converter={StaticResource BoolToVisibility}}">
+                                    <ToggleButton IsChecked="{Binding IsUnlikelyOpen}" Cursor="Hand" HorizontalAlignment="Left" Margin="0,4,0,2"
+                                                  ToolTip="Their plugin has another face mod's look for this NPC.">
+                                        <ToggleButton.Template>
+                                            <ControlTemplate TargetType="ToggleButton">
+                                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                                    <TextBlock x:Name="Arrow" Text="▸" Width="16" Foreground="{StaticResource MutedTextBrush}" />
+                                                    <TextBlock Text="{Binding UnlikelyHeader}" Foreground="{StaticResource MutedTextBrush}" />
                                                 </StackPanel>
-                                            </CheckBox>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsChecked" Value="True">
+                                                        <Setter TargetName="Arrow" Property="Text" Value="▾" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </ToggleButton.Template>
+                                    </ToggleButton>
+                                    <ItemsControl ItemsSource="{Binding Unlikely}" ItemTemplate="{StaticResource Option}" Margin="16,0,0,0"
+                                                  Visibility="{Binding IsUnlikelyOpen, Converter={StaticResource BoolToVisibility}}" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </DataTemplate>

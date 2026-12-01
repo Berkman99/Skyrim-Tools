@@ -3,6 +3,7 @@
 #include "Files/Redirect.h"
 
 #include "Files/Archive.h"
+#include "Log/Trail.h"
 
 #include <Windows.h>
 #include <detours/detours.h>
@@ -137,10 +138,18 @@ namespace NAM::Files::Redirect
             return best == std::string_view::npos ? std::string_view{} : a_lower.substr(best);
         }
 
+        // Set while NAM itself asks Windows whether a game file is there: its own hooks then pass the question on as it is
+        // (Windows may route one file function through another, so calling the unhooked one isn't enough).
+        thread_local bool t_askingWindows = false;
+
         const Target* Find(std::string_view a_path)
         {
-            if (!g_ready) {
+            if (!g_ready || t_askingWindows) {
                 return nullptr;
+            }
+            static std::atomic_bool running = false;
+            if (!running.exchange(true)) {
+                SKSE::log::info("File loading hook: first file asked for: {}", a_path);
             }
             const auto lower = Lower(a_path);
             // A file being served is opened as it is (a copied face's file
@@ -162,10 +171,11 @@ namespace NAM::Files::Redirect
                     return nullptr;
                 }
             }
-            if (g_logged < 100) {
+            if (g_logged < 1) {
                 ++g_logged;
-                SKSE::log::info("served {}", tail);
+                SKSE::log::info("First face file served: {} (the others are counted by the check once Skyrim has loaded its plugins)", tail);
             }
+            Trail::Note("Serving face file", tail);
             return &it->second;
         }
 
@@ -201,8 +211,18 @@ namespace NAM::Files::Redirect
             return reader;
         }
 
+        // Served files the game has opened (not counting NAM's own check at start): a face file is opened the first time
+        // the game loads that face.
+        std::mutex                          g_openedLock;
+        std::unordered_set<const Target*>   g_openedByGame;
+        thread_local bool                   t_selfCheck = false;
+
         HANDLE Open(const Target& a_target, DWORD a_access, DWORD a_share, LPSECURITY_ATTRIBUTES a_security, DWORD a_disposition, DWORD a_flags, HANDLE a_template)
         {
+            if (!t_selfCheck) {
+                std::scoped_lock lock(g_openedLock);
+                g_openedByGame.insert(&a_target);
+            }
             return a_target.entry.empty()
                        ? g_createFileW(a_target.file.c_str(), a_access, a_share, a_security, a_disposition, a_flags, a_template)
                        : OpenFromArchive(a_target, a_access, a_share, a_security, a_flags);
@@ -229,6 +249,7 @@ namespace NAM::Files::Redirect
 
         HANDLE WINAPI HookCreateFileA(LPCSTR a_name, DWORD a_access, DWORD a_share, LPSECURITY_ATTRIBUTES a_security, DWORD a_disposition, DWORD a_flags, HANDLE a_template)
         {
+            Trail::Note("CreateFileA", a_name);
             if (const auto* target = Find(a_name)) {
                 return Open(*target, a_access, a_share, a_security, a_disposition, a_flags, a_template);
             }
@@ -237,6 +258,7 @@ namespace NAM::Files::Redirect
 
         HANDLE WINAPI HookCreateFileW(LPCWSTR a_name, DWORD a_access, DWORD a_share, LPSECURITY_ATTRIBUTES a_security, DWORD a_disposition, DWORD a_flags, HANDLE a_template)
         {
+            Trail::Note("CreateFileW", a_name);
             if (const auto* target = Find(a_name)) {
                 return Open(*target, a_access, a_share, a_security, a_disposition, a_flags, a_template);
             }
@@ -251,6 +273,7 @@ namespace NAM::Files::Redirect
 
         DWORD WINAPI HookGetAttributesA(LPCSTR a_name)
         {
+            Trail::Note("GetAttributesA", a_name);
             if (const auto* target = Find(a_name)) {
                 return Attributes(*target);
             }
@@ -259,6 +282,7 @@ namespace NAM::Files::Redirect
 
         DWORD WINAPI HookGetAttributesW(LPCWSTR a_name)
         {
+            Trail::Note("GetAttributesW", a_name);
             if (const auto* target = Find(a_name)) {
                 return Attributes(*target);
             }
@@ -275,6 +299,7 @@ namespace NAM::Files::Redirect
 
         BOOL WINAPI HookGetAttributesExA(LPCSTR a_name, GET_FILEEX_INFO_LEVELS a_level, LPVOID a_info)
         {
+            Trail::Note("GetAttributesExA", a_name);
             if (const auto* target = Find(a_name)) {
                 return AttributesEx(*target, a_level, a_info);
             }
@@ -283,6 +308,7 @@ namespace NAM::Files::Redirect
 
         BOOL WINAPI HookGetAttributesExW(LPCWSTR a_name, GET_FILEEX_INFO_LEVELS a_level, LPVOID a_info)
         {
+            Trail::Note("GetAttributesExW", a_name);
             if (const auto* target = Find(a_name)) {
                 return AttributesEx(*target, a_level, a_info);
             }
@@ -314,6 +340,7 @@ namespace NAM::Files::Redirect
 
         HANDLE WINAPI HookFindFirstA(LPCSTR a_name, LPWIN32_FIND_DATAA a_data)
         {
+            Trail::Note("FindFirstA", a_name);
             if (const auto* target = Find(a_name)) {
                 WIN32_FIND_DATAW wide{};
                 const std::string asked{ a_name };
@@ -337,6 +364,7 @@ namespace NAM::Files::Redirect
 
         HANDLE WINAPI HookFindFirstW(LPCWSTR a_name, LPWIN32_FIND_DATAW a_data)
         {
+            Trail::Note("FindFirstW", a_name);
             if (const auto* target = Find(a_name)) {
                 return FindServed(*target, a_name, *a_data);
             }
@@ -401,36 +429,8 @@ namespace NAM::Files::Redirect
             return std::filesystem::path(Wide(*profiles)) / Wide(profile);
         }
 
-        // The plugins checked in the profile being played (lower case): Mod Organizer's profile's plugins.txt, else the
-        // game's. None: NAM can't tell, and every plugin counts as checked.
-        std::optional<std::unordered_set<std::string>> PluginsOn(const toml::table& a_list)
-        {
-            std::filesystem::path file;
-            if (a_list["mo2_ini"].value<std::string>()) {
-                const auto profile = Mo2Profile(a_list);
-                if (!profile) {
-                    return std::nullopt;
-                }
-                file = *profile / L"plugins.txt";
-            } else {
-                wchar_t local[MAX_PATH]{};
-                if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) {
-                    return std::nullopt;
-                }
-                file = std::filesystem::path(local) / L"Skyrim Special Edition" / L"plugins.txt";
-            }
-            std::ifstream in(file);
-            if (!in) {
-                return std::nullopt;
-            }
-            std::unordered_set<std::string> on;
-            for (std::string line; std::getline(in, line);) {
-                if (line.starts_with('*')) {
-                    on.insert(LowerText(Trimmed(std::string_view{ line }.substr(1))));
-                }
-            }
-            return on;
-        }
+        // The mods on in the profile being played (lower case), read when the list is: none when NAM can't tell.
+        std::optional<std::unordered_set<std::string>> g_modsOn;
 
         std::optional<std::unordered_set<std::string>> ModsOn(const toml::table& a_list)
         {
@@ -478,52 +478,67 @@ namespace NAM::Files::Redirect
         using ErrorCode = RE::BSResource::ErrorCode;
         using Location = RE::BSResource::Location;
 
+        //
+        // The game's own listing object goes to the listing untouched: mods that replace the game's folder walk (Cached
+        // Recursive Directory Walk, for one) write straight into that object, so nothing else may stand in for it.
         struct ListLoose
         {
-            // Passes the game's names on, noting the listed ones NAM serves.
-            struct Noting : RE::BSResource::LocationTraverser
+            // A loose file of its own at that place in the game's folder (which a mod manager fills): the game's listing
+            // has it already. Asked of Windows directly, past NAM's own hooks, which would answer for NAM's files.
+            static bool IsLooseFile(const std::string& a_path)
             {
-                RE::BSResource::LocationTraverser* inner = nullptr;
-                std::unordered_set<std::string>    served;
-
-                void ProcessName(const char* a_name, Location& a_location) override
-                {
-                    if (a_name) {
-                        const auto lower = Lower(a_name);
-                        if (const auto tail = Tail(lower); !tail.empty() && g_targets.contains(std::string{ tail })) {
-                            served.emplace(tail);
-                        }
-                    }
-                    inner->ProcessName(a_name, a_location);
-                }
-            };
+                t_askingWindows = true;
+                const auto attributes = g_getAttributesA(a_path.c_str());
+                t_askingWindows = false;
+                return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+            }
 
             static ErrorCode Hook(Location* a_this, const char* a_path, RE::BSResource::LocationTraverser& a_traverser)
             {
-                Noting noting;
-                noting.inner = &a_traverser;
-                const auto result = original(a_this, a_path, noting);
+                // The first listing says when it starts and ends, so a crash in it shows in NAM.log.
+                static std::atomic_int calls = 0;
+                const auto             call = ++calls;
+                if (call == 1) {
+                    SKSE::log::info("Loose file listing hook: first listing ({})...", a_path ? a_path : "");
+                }
+                Trail::Note("Loose file listing starts:", a_path);
+                const auto result = original(a_this, a_path, a_traverser);
+                Trail::Note("Loose file listing: the game's own listing done:", a_path);
+                if (call == 1) {
+                    SKSE::log::info("Loose file listing hook: first listing done.");
+                }
                 if (!a_path || g_targets.empty()) {
+                    Trail::Note("Loose file listing ends");
                     return result;
                 }
                 // "Data\MESHES\" lists the files under meshes\: their names are the folder and the rest of the path.
                 const auto folder = Lower(a_path);
                 const auto root = Tail(folder);
                 if (root.empty() || root.find('\\') != root.size() - 1) {
+                    Trail::Note("Loose file listing ends");
                     return result;
                 }
                 const std::string_view prefix{ a_path, folder.size() - root.size() };
-                std::size_t            added = 0;
+                // Where the game lists from: the location's folder (the game's), then the listed path.
+                const auto*       location = static_cast<RE::BSResource::LooseFileLocation*>(a_this);
+                const std::string base = std::format("{}{}", location->prefix.c_str() ? location->prefix.c_str() : "", prefix);
+                if (call == 1) {
+                    SKSE::log::info("Loose file listing hook: face files already loose are looked for under {}", base);
+                }
+                std::size_t added = 0;
                 for (const auto& [game, _] : g_targets) {
-                    if (game.starts_with(root) && !noting.served.contains(game)) {
+                    if (game.starts_with(root) && !IsLooseFile(base + game)) {
                         const auto name = std::format("{}{}", prefix, game);
+                        Trail::Note("Loose file listing: NAM adds", name);
                         a_traverser.ProcessName(name.c_str(), *a_this);
+                        Trail::Note("Loose file listing: added");
                         ++added;
                     }
                 }
                 if (added > 0) {
                     SKSE::log::info("Listed {} face files under {} as loose files.", added, a_path);
                 }
+                Trail::Note("Loose file listing ends");
                 return result;
             }
 
@@ -559,8 +574,8 @@ namespace NAM::Files::Redirect
     void Load(const toml::table& a_list)
     {
         std::size_t missing = 0;
-        const auto  modsOn = ModsOn(a_list);
-        const auto  pluginsOn = PluginsOn(a_list);
+        g_modsOn = ModsOn(a_list);
+        const auto& modsOn = g_modsOn;
         if (const auto* files = a_list["files"].as_array()) {
             for (const auto& node : *files) {
                 const auto* entry = node.as_table();
@@ -597,10 +612,9 @@ namespace NAM::Files::Redirect
                         path = *moved;
                     }
                 }
-                // An add-on's file is served only while the add-on is on; otherwise the face mod's own file is.
-                const auto addOnPlugin = (*entry)["add_on_plugin"].value<std::string>();
-                const auto pluginOff = addOnPlugin && pluginsOn && !pluginsOn->contains(LowerText(*addOnPlugin));
-                if (const auto addOn = (*entry)["add_on"].value<std::string>(); addOn && (!std::filesystem::exists(path) || pluginOff || (modsOn && !modsOn->contains(LowerText(*addOn))))) {
+                // An add-on's file is served only while the add-on's mod is on (its plugin checked or not); otherwise the
+                // face mod's own file is.
+                if (const auto addOn = (*entry)["add_on"].value<std::string>(); addOn && (!std::filesystem::exists(path) || (modsOn && !modsOn->contains(LowerText(*addOn))))) {
                     if (const auto without = (*entry)["without"].value<std::string>()) {
                         const auto own = std::filesystem::path(Wide(*without));
                         if (!std::filesystem::exists(own)) {
@@ -649,12 +663,18 @@ namespace NAM::Files::Redirect
         return !tail.empty() && g_missing.contains(std::string{ tail });
     }
 
+    bool IsModOff(std::string_view a_mod)
+    {
+        return g_modsOn && !g_modsOn->contains(LowerText(std::string{ a_mod }));
+    }
+
     void SelfCheck()
     {
         // Every served file, opened through the game's own loader and compared with its source; only the ones that
         // fail are listed one by one.
         std::size_t passed = 0;
         std::size_t failed = 0;
+        t_selfCheck = true;  // these opens aren't the game loading faces
         for (const auto& [game, target] : g_targets) {
             if (g_dropped.contains(game)) {
                 continue;
@@ -683,6 +703,18 @@ namespace NAM::Files::Redirect
                 SKSE::log::error("Check FAIL (not opened): {} (left to the game)", game);
             }
         }
+        t_selfCheck = false;
         SKSE::log::info("Check: {} face files come from NAM, {} failed.", passed, failed);
+    }
+
+    bool WasServed(std::string_view a_gamePath)
+    {
+        const auto key = Lower(a_gamePath);
+        const auto it = g_targets.find(std::string{ Tail(key) });
+        if (it == g_targets.end()) {
+            return false;
+        }
+        std::scoped_lock lock(g_openedLock);
+        return g_openedByGame.contains(&it->second);
     }
 }

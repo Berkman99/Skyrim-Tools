@@ -25,10 +25,12 @@ public sealed class OriginalSources
     private readonly HashSet<string> _activePlugins;
     private readonly ModSummary _gameData;
     private readonly Dictionary<(ModSummary, string?), Dictionary<string, FaceFiles>> _faces = [];
+    private readonly LoadTimings? _timings;
 
-    private OriginalSources(GameSetup setup, IReadOnlyList<ModSummary> allMods, IReadOnlyCollection<ModSummary> ticked)
+    private OriginalSources(GameSetup setup, IReadOnlyList<ModSummary> allMods, IReadOnlyCollection<ModSummary> ticked, LoadTimings? timings)
     {
         _setup = setup;
+        _timings = timings;
         _allMods = allMods;
         _tickedFolders = ticked.Where(t => !t.Mod.IsGameDataFolder).Select(t => t.Mod.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _activePlugins = setup.LoadOrder.Select(k => k.FileName.String).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -39,8 +41,9 @@ public sealed class OriginalSources
         _gameData = PseudoMod(BaseGameName, setup.DataFolder, gamePlugins, ignoreLoose: true);
     }
 
-    public static OriginalSources Build(GameSetup setup, IReadOnlyList<ModSummary> allMods, IReadOnlyCollection<ModSummary> ticked) =>
-        new(setup, allMods, ticked);
+    public static OriginalSources Build(GameSetup setup, IReadOnlyList<ModSummary> allMods, IReadOnlyCollection<ModSummary> ticked,
+        LoadTimings? timings = null) =>
+        new(setup, allMods, ticked, timings);
 
     /// <summary>Skyrim, Update, the DLCs and Creation Club plugins.</summary>
     public static bool IsGamePlugin(string plugin) =>
@@ -125,7 +128,11 @@ public sealed class OriginalSources
         if (plugin != null && mod.Plugins.Any(p => p.FileName.Equals(plugin, StringComparison.OrdinalIgnoreCase))) plugin = null;
         var key = (mod, plugin?.ToLowerInvariant());
         if (!_faces.TryGetValue(key, out var faces))
+        {
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
             _faces[key] = faces = NpcScanner.IndexFaceFiles(mod, _activePlugins, plugin);
+            _timings?.AddNested($"the face files of the mod \"{mod.Mod.Name}\"", start);
+        }
         return faces;
     }
 

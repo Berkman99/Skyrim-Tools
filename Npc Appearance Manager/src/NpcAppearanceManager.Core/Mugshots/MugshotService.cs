@@ -245,10 +245,10 @@ public sealed class MugshotService
             try
             {
                 if (await Generator.GenerateAsync(look, output, ct) && File.Exists(output)) return output;
-                Log($"{Generator.Name} produced no picture for {npc} ({modName}).");
+                Logging.NamLog.Repeated("Mugshot maker made no picture", $"{Generator.Name} made no picture for {npc} ({modName}).");
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex) { Log($"{Generator.Name} failed for {npc} ({modName}): {ex}"); }
+            catch (Exception ex) { Logging.NamLog.Repeated("Mugshot maker failed", $"{Generator.Name} failed for {npc} ({modName}): {ex}"); }
             RememberFailedRender(modName, npc);
         }
         return null;

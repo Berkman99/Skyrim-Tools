@@ -8,6 +8,8 @@
     <Version>1.0.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <!-- NiflySharp's package lists its native niflycpp.dll as a .NET reference; the build only notes it can't read it. -->
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3246</MSBuildWarningsAsMessages>
   </PropertyGroup>
 
   <ItemGroup>

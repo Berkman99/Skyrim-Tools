@@ -56,7 +56,25 @@ public sealed class ModFolder
         return null;
     }
 
-    public IEnumerable<string> Plugins => TopLevelFiles.Where(PluginNames.IsPlugin);
+    /// <summary>
+    /// Plugins in the mod's "optional" folder: MO2 moves a plugin there to keep it out of the game (often because a
+    /// merge replaces it). The game never loads them; NAM reads them for the mod's looks, like a disabled mod's plugins.
+    /// </summary>
+    public IReadOnlyList<string> OptionalPlugins { get; init; } = [];
+
+    /// <summary>Plugins directly inside the folder, the ones the game can load.</summary>
+    public IEnumerable<string> TopPlugins => TopLevelFiles.Where(PluginNames.IsPlugin);
+
+    /// <summary>The mod's plugins: the top ones, then the "optional" ones not also on top.</summary>
+    public IEnumerable<string> Plugins => TopPlugins.Concat(OptionalPlugins.Where(p => !TopPlugins.Contains(p, StringComparer.OrdinalIgnoreCase)));
+
+    /// <summary>Where one of the mod's plugins is: on top, or in "optional".</summary>
+    public string PluginPath(string fileName) =>
+        !TopPlugins.Contains(fileName, StringComparer.OrdinalIgnoreCase) && OptionalPlugins.Contains(fileName, StringComparer.OrdinalIgnoreCase)
+            ? System.IO.Path.Combine(Path, OptionalFolder, fileName)
+            : System.IO.Path.Combine(Path, fileName);
+
+    public const string OptionalFolder = "optional";
     public IEnumerable<string> Archives => TopLevelFiles.Where(f => f.EndsWith(".bsa", StringComparison.OrdinalIgnoreCase));
 
     public override string ToString() => Name;
@@ -119,7 +137,7 @@ public sealed class GameSetup
     public bool IsActive(string fileName) =>
         (_active ??= LoadOrder.Select(k => k.FileName.String).ToHashSet(StringComparer.OrdinalIgnoreCase)).Contains(fileName);
 
-    public static GameSetup FromMo2(Mo2Instance instance, string? profile, string howFound)
+    public static GameSetup FromMo2(Mo2Instance instance, string? profile, string howFound, string? gameFolderSetting = null)
     {
         profile ??= instance.SelectedProfile ?? instance.ListProfiles().FirstOrDefault()
             ?? throw new InvalidOperationException("This Mod Organizer 2 instance has no profiles.");
@@ -127,7 +145,10 @@ public sealed class GameSetup
         if (!Directory.Exists(profileDir))
             throw new DirectoryNotFoundException($"MO2 profile folder not found: {profileDir}");
 
-        var gameFolder = instance.GamePath ?? FindGameFolder()
+        // MO2's own game folder first (it's the one MO2 runs); the Settings box is for when MO2 doesn't have one.
+        var gameFolder = instance.GamePath
+            ?? (!string.IsNullOrWhiteSpace(gameFolderSetting) && Directory.Exists(gameFolderSetting) ? gameFolderSetting : null)
+            ?? FindGameFolder()
             ?? throw new InvalidOperationException("Could not find the Skyrim Special Edition folder from Mod Organizer 2.");
 
         var entries = ProfileFiles.ReadModList(profileDir)
@@ -149,6 +170,7 @@ public sealed class GameSetup
                 Priority = entries.Count - i, // modlist.txt is highest priority first
                 IsEnabled = enabled,
                 TopLevelFiles = ListTopLevelFiles(path),
+                OptionalPlugins = ListOptionalPlugins(path),
             });
         }
 
@@ -170,13 +192,18 @@ public sealed class GameSetup
             foreach (var f in ListTopLevelFiles(instance.OverwriteDirectory).Where(PluginNames.IsPlugin))
                 setup._pluginPaths.TryAdd(f, System.IO.Path.Combine(instance.OverwriteDirectory, f));
         foreach (var mod in all.Where(m => m.IsEnabled))
-            foreach (var plugin in mod.Plugins)
+            foreach (var plugin in mod.TopPlugins)
                 if (setup._pluginPaths.TryAdd(plugin, System.IO.Path.Combine(mod.Path, plugin)))
                     setup._pluginOwners[plugin] = mod;
         setup.AddDataFolderPlugins();
         foreach (var mod in all.Where(m => !m.IsEnabled))
-            foreach (var plugin in mod.Plugins)
+            foreach (var plugin in mod.TopPlugins)
                 if (setup._pluginPaths.TryAdd(plugin, System.IO.Path.Combine(mod.Path, plugin)))
+                    setup._pluginOwners[plugin] = mod;
+        // Plugins in "optional" folders last: any real copy wins.
+        foreach (var mod in all)
+            foreach (var plugin in mod.OptionalPlugins)
+                if (setup._pluginPaths.TryAdd(plugin, mod.PluginPath(plugin)))
                     setup._pluginOwners[plugin] = mod;
         return setup;
     }
@@ -367,6 +394,13 @@ public sealed class GameSetup
             // Mutagen's lookup can throw on unusual Steam setups; fall through.
         }
         return null;
+    }
+
+    /// <summary>Plugin names in a mod's "optional" folder (MO2's place for plugins kept out of the game).</summary>
+    internal static IReadOnlyList<string> ListOptionalPlugins(string modPath)
+    {
+        var folder = System.IO.Path.Combine(modPath, ModFolder.OptionalFolder);
+        return Directory.Exists(folder) ? ListTopLevelFiles(folder).Where(PluginNames.IsPlugin).ToList() : [];
     }
 
     internal static IReadOnlyList<string> ListTopLevelFiles(string dir)

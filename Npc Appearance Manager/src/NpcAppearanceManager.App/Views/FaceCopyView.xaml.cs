@@ -45,8 +45,13 @@ public partial class FaceCopyView : UserControl
     /// <summary>NPC 2 picked for you (NPC 1's copied face comes from it): its list goes to it if it isn't on screen.</summary>
     private void ShowSelected(object sender, SelectionChangedEventArgs e)
     {
-        if (sender is ListBox { SelectedItem: { } item, IsLoaded: true } list) ListScrolling.ShowFirstIfHidden(list, item);
+        CountSelected(sender, e);
+        if (sender is ListBox { SelectedItem: { } item, IsLoaded: true } list && list.SelectedItems.Count == 1) ListScrolling.ShowFirstIfHidden(list, item);
     }
+
+    /// <summary>Several NPCs selected in a list (Ctrl or Shift): no faces show; Reset copy takes off all their copied faces.</summary>
+    private void CountSelected(object sender, SelectionChangedEventArgs e) =>
+        (DataContext as FaceCopyViewModel)?.SetSelected(TargetList?.SelectedItems.OfType<NpcRowViewModel>() ?? [], SourceList?.SelectedItems.Count ?? 0);
 
     /// <summary>
     /// A click on an NPC 1 that has a copied face: NPC 2 is the NPC it came from (also when NPC 1 was selected already,

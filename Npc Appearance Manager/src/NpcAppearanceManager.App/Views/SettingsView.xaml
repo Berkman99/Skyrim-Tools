@@ -45,13 +45,11 @@
                 <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Profiles}" SelectedItem="{Binding Mo2Profile}" Margin="0,8,0,0" MaxWidth="300" HorizontalAlignment="Left" MinWidth="200"
                           Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
 
-                <!-- Vortex and no manager -->
-                <TextBlock Grid.Row="3" Text="Skyrim game folder" VerticalAlignment="Center" Margin="0,8,0,0"
-                           Visibility="{Binding IsMo2Selected, Converter={StaticResource InverseBoolToVisibility}}" />
-                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding GameFolder, UpdateSourceTrigger=PropertyChanged}" Margin="0,8,0,0" Tag="The folder with SkyrimSE.exe"
-                         Visibility="{Binding IsMo2Selected, Converter={StaticResource InverseBoolToVisibility}}" />
-                <Button Grid.Row="3" Grid.Column="2" Content="Browse..." Command="{Binding BrowseGameCommand}" Margin="4,8,0,0"
-                        Visibility="{Binding IsMo2Selected, Converter={StaticResource InverseBoolToVisibility}}" />
+                <!-- Every setup: for when NAM can't find Skyrim by itself -->
+                <TextBlock Grid.Row="3" Text="Skyrim game folder" VerticalAlignment="Center" Margin="0,8,0,0" />
+                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding GameFolder, UpdateSourceTrigger=PropertyChanged}" Margin="0,8,0,0" Tag="The folder with SkyrimSE.exe (empty: NAM finds it)"
+                         ToolTip="Only needed when NAM can't find Skyrim by itself. With Mod Organizer, its own game folder comes first." />
+                <Button Grid.Row="3" Grid.Column="2" Content="Browse..." Command="{Binding BrowseGameCommand}" Margin="4,8,0,0" />
                 <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding Main.VortexWarning}" Foreground="{StaticResource WarningBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
                            Visibility="{Binding Main.VortexWarning, Converter={StaticResource NullToCollapsed}}" />
             </Grid>

@@ -37,7 +37,8 @@ public partial class FaceCopyViewModel : ObservableObject
     [ObservableProperty] private string _sourceModFilter;
     [ObservableProperty] private bool _sourceShowSingleLook;
     [ObservableProperty] private bool _sourceShowGenericNpcs;
-    [ObservableProperty] private bool _sourceShowDisabled;
+    [ObservableProperty] private bool _sourceHideDisabled;
+    [ObservableProperty] private bool _sourceHidePicked;
     [ObservableProperty] private bool _sourceShowPicksOnly;
     [ObservableProperty] private string _sourceGenderFilter;
     [ObservableProperty] private string _sourceRaceFilter;
@@ -51,18 +52,19 @@ public partial class FaceCopyViewModel : ObservableObject
         _sourceSearch = s.CopySearch;
         _sourceShowSingleLook = s.CopyShowSingleLookNpcs;
         _sourceShowGenericNpcs = s.CopyShowGenericNpcs;
-        _sourceShowDisabled = s.CopyShowDisabledOverhauls;
+        _sourceHideDisabled = s.CopyHideDisabledNpcs;
+        _sourceHidePicked = s.CopyHidePickedNpcs;
         _sourceShowPicksOnly = s.CopyShowPicksOnly;
         _sourceGenderFilter = NpcChooserViewModel.GenderFilterOrAll(s.CopyGenderFilter);
         _sourceRaceFilter = chooser.RaceFilterOrAll(s.CopyRaceFilter);
-        chooser.FillModFilters(SourceModFilters, _sourceShowDisabled);
+        chooser.FillModFilters(SourceModFilters, _sourceHideDisabled);
         _sourceModFilter = s.CopyModFilter is { } f && SourceModFilters.Contains(f) ? f : NpcChooserViewModel.AllModsFilter;
 
         // Nothing hides the NPC you have selected; here picks are also the NPCs a face was copied onto.
         TargetView = chooser.NewView(o => o is NpcRowViewModel r && (r == Target || TargetMatches(r)));
         SourceView = chooser.NewView(o => o is NpcRowViewModel r && (r == Source || SourceMatches(r)));
         chooser.FilterChanged += () => { RedrawTarget(); FillTargetRaces(); };
-        chooser.PicksChanged += () => { if (SourceShowPicksOnly) RefreshSource(); FillTargetRaces(); };
+        chooser.PicksChanged += () => { if (SourceShowPicksOnly || SourceHidePicked) RefreshSource(); FillTargetRaces(); };
         FillTargetRaces();
         FillSourceRaces();
 
@@ -159,11 +161,25 @@ public partial class FaceCopyViewModel : ObservableObject
         _amberSource = source;
     }
 
+    /// <summary>The NPCs selected in each list (several with Ctrl or Shift).</summary>
+    private List<NpcRowViewModel> _targets = [];
+    private int _sourceCount;
+
+    /// <summary>The lists' selections changed: with several NPCs selected in either list, no faces show.</summary>
+    public void SetSelected(IEnumerable<NpcRowViewModel> targets, int sourceCount)
+    {
+        var several = _targets.Count > 1 || _sourceCount > 1;
+        _targets = targets.ToList();
+        _sourceCount = sourceCount;
+        if (several != (_targets.Count > 1 || _sourceCount > 1)) ShowTiles();
+        ResetPickCommand.NotifyCanExecuteChanged();
+    }
+
     private void ShowTiles()
     {
         _tileLoading?.Cancel();
         Tiles.Clear();
-        if (Source == null) return;
+        if (Source == null || _targets.Count > 1 || _sourceCount > 1) return;
         _tileLoading = new CancellationTokenSource();
         var chosen = Target?.Copy is { } copy && copy.From == Source ? copy.Face : null;
         foreach (var tile in Chooser.MakeTiles(Source, chosen, CopyFace)) Tiles.Add(tile);
@@ -283,14 +299,21 @@ public partial class FaceCopyViewModel : ObservableObject
         _main.SaveSettings();
     }
 
-    partial void OnSourceShowDisabledChanged(bool value)
+    partial void OnSourceHideDisabledChanged(bool value)
     {
         var current = SourceModFilter;
         Chooser.FillModFilters(SourceModFilters, value);
-        SourceModFilter = SourceModFilters.Contains(current) ? current : NpcChooserViewModel.AllModsFilter;
-        _main.Settings.CopyShowDisabledOverhauls = value;
+        SourceModFilter = SourceModFilters.Contains(current) ? current : NpcChooserViewModel.AllModsFilter; // a disabled mod picked there goes
+        RefreshSource();
+        _main.Settings.CopyHideDisabledNpcs = value;
         _main.SaveSettings();
-        RefreshSource(); // NPCs from disabled mods show or hide too
+    }
+
+    partial void OnSourceHidePickedChanged(bool value)
+    {
+        RefreshSource();
+        _main.Settings.CopyHidePickedNpcs = value;
+        _main.SaveSettings();
     }
 
     // A list that's redrawn reports a selection of nothing for a moment: that isn't a choice of yours, so the NPC is put back.
@@ -317,18 +340,18 @@ public partial class FaceCopyViewModel : ObservableObject
     }
 
     private void FillSourceRaces() => Chooser.FillRaces(SourceRaceFilters,
-        r => r == Source || NpcChooserViewModel.Matches(r, SourceSearch, SourceModFilter, SourceShowSingleLook, SourceShowDisabled,
-            SourceShowPicksOnly, withCopies: true, gender: SourceGenderFilter, showGeneric: SourceShowGenericNpcs, withSources: true), SourceRaceFilter);
+        r => r == Source || NpcChooserViewModel.Matches(r, SourceSearch, SourceModFilter, SourceShowSingleLook, SourceHideDisabled,
+            SourceShowPicksOnly, SourceHidePicked, withCopies: true, gender: SourceGenderFilter, showGeneric: SourceShowGenericNpcs, withSources: true), SourceRaceFilter);
 
-    private bool SourceMatches(NpcRowViewModel r) => NpcChooserViewModel.Matches(r, SourceSearch, SourceModFilter, SourceShowSingleLook, SourceShowDisabled,
-        SourceShowPicksOnly, withCopies: true, gender: SourceGenderFilter, race: SourceRaceFilter, showGeneric: SourceShowGenericNpcs, withSources: true);
+    private bool SourceMatches(NpcRowViewModel r) => NpcChooserViewModel.Matches(r, SourceSearch, SourceModFilter, SourceShowSingleLook, SourceHideDisabled,
+        SourceShowPicksOnly, SourceHidePicked, withCopies: true, gender: SourceGenderFilter, race: SourceRaceFilter, showGeneric: SourceShowGenericNpcs, withSources: true);
 
-    private bool TargetMatches(NpcRowViewModel r) => NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.ShowSingleLook, Chooser.ShowDisabledOverhauls,
-        Chooser.ShowPicksOnly, withCopies: true, gender: Chooser.GenderFilter, race: Chooser.RaceFilter, showGeneric: Chooser.ShowGenericNpcs);
+    private bool TargetMatches(NpcRowViewModel r) => NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.ShowSingleLook, Chooser.HideDisabled,
+        Chooser.ShowPicksOnly, Chooser.HidePicked, withCopies: true, gender: Chooser.GenderFilter, race: Chooser.RaceFilter, showGeneric: Chooser.ShowGenericNpcs);
 
     private void FillTargetRaces() => Chooser.FillRaces(TargetRaceFilters,
-        r => r == Target || NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.ShowSingleLook, Chooser.ShowDisabledOverhauls,
-            Chooser.ShowPicksOnly, withCopies: true, gender: Chooser.GenderFilter, showGeneric: Chooser.ShowGenericNpcs), Chooser.RaceFilter);
+        r => r == Target || NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.ShowSingleLook, Chooser.HideDisabled,
+            Chooser.ShowPicksOnly, Chooser.HidePicked, withCopies: true, gender: Chooser.GenderFilter, showGeneric: Chooser.ShowGenericNpcs), Chooser.RaceFilter);
 
     private void UpdateSummary()
     {
@@ -341,14 +364,15 @@ public partial class FaceCopyViewModel : ObservableObject
     private void ResetPick()
     {
         if (Target == null) return;
-        Chooser.SetCopy(Target, null);
+        // Several NPC 1s selected: each one's copied face is taken off.
+        foreach (var row in _targets.Append(Target).Distinct().Where(r => r.HasCopy).ToList()) Chooser.SetCopy(row, null);
         foreach (var t in Tiles) t.IsSelected = false;
         ShowCopySource();
         ResetPickCommand.NotifyCanExecuteChanged();
         UpdateSummary();
     }
 
-    private bool CanResetPick() => Target?.HasCopy == true;
+    private bool CanResetPick() => Target?.HasCopy == true || _targets.Any(r => r.HasCopy);
 
     /// <summary>Takes every copied face off (after asking) and starts the step afresh. Picks in Pick faces and names stay.</summary>
     [RelayCommand]
@@ -356,7 +380,7 @@ public partial class FaceCopyViewModel : ObservableObject
     {
         var copied = Chooser.Rows.Where(r => r.HasCopy).ToList();
         var answer = MessageBox.Show(Application.Current.MainWindow!,
-            $"Are you sure? This takes off every copied face ({copied.Count:N0} NPCs). Your picks in step 1 and your names stay.",
+            $"Are you sure? This takes off every copied face ({copied.Count:N0} NPCs). Your picks in step 2 and your names stay.",
             AppSettings.AppName, MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (answer != MessageBoxResult.Yes) return;
         foreach (var row in copied) Chooser.SetCopy(row, null);

@@ -2,6 +2,8 @@
 
 #include "Picks/Voices.h"
 
+#include "Log/Trail.h"
+
 #include <detours/detours.h>
 #include <mutex>
 
@@ -37,7 +39,6 @@ namespace NAM::Voices
         };
         std::vector<Muted> g_muted;
         std::mutex         g_mutedLock;
-        int                g_unmatchedLogged = 0;
 
         using GetByFile = void (*)(RE::BSAudioManager*, RE::BSSoundHandle&, const RE::BSResource::ID&, std::uint32_t, std::uint32_t);
         GetByFile g_getByFile = nullptr;
@@ -113,7 +114,18 @@ namespace NAM::Voices
         // The game makes a sound from a file (a line's voice among them): a muted line's gets no volume before it plays.
         void HookGetByFile(RE::BSAudioManager* a_manager, RE::BSSoundHandle& a_handle, const RE::BSResource::ID& a_file, std::uint32_t a_flags, std::uint32_t a_priority)
         {
+            // The first sound says when it starts and ends, so a crash in it shows in NAM.log.
+            static std::atomic_int calls = 0;
+            const auto             call = ++calls;
+            if (call == 1) {
+                SKSE::log::info("Sound hook: first sound...");
+            }
+            Trail::Note("Sound starts");
             g_getByFile(a_manager, a_handle, a_file, a_flags, a_priority);
+            Trail::Note("Sound made");
+            if (call == 1) {
+                SKSE::log::info("Sound hook: first sound done.");
+            }
             std::scoped_lock lock(g_mutedLock);
             if (g_muted.empty()) {
                 return;
@@ -121,11 +133,6 @@ namespace NAM::Voices
             // Same file and folder; the extension is whichever the game found (.fuz, .xwm or .wav).
             const auto it = std::ranges::find_if(g_muted, [&](const Muted& a_muted) { return a_muted.file == a_file.file && a_muted.dir == a_file.dir; });
             if (it == g_muted.end()) {
-                if (g_unmatchedLogged < 20) {
-                    ++g_unmatchedLogged;
-                    SKSE::log::info("sound made from file {:08X}.{} in folder {:08X}, not a muted line (waiting: {} {:08X} {:08X})", a_file.file, std::string(a_file.ext, strnlen(a_file.ext, 4)),
-                        a_file.dir, g_muted.back().path, g_muted.back().file, g_muted.back().dir);
-                }
                 return;
             }
             const bool muted = a_handle.SetVolume(0.0f);
@@ -135,9 +142,19 @@ namespace NAM::Voices
 
         std::int64_t HookPopulate(std::int64_t a_1, RE::TESTopic* a_topic, RE::TESTopicInfo* a_info, RE::Character* a_speaker, RE::TESTopicInfo::TESResponse* a_response)
         {
+            static std::atomic_int calls = 0;
+            const auto             call = ++calls;
+            if (call == 1) {
+                SKSE::log::info("Dialogue hook: first line...");
+            }
+            Trail::Note("Dialogue line starts");
             t_speaker = a_speaker;
             const auto result = g_populate(a_1, a_topic, a_info, a_speaker, a_response);
             t_speaker = nullptr;
+            Trail::Note("Dialogue line done");
+            if (call == 1) {
+                SKSE::log::info("Dialogue hook: first line done.");
+            }
             return result;
         }
 

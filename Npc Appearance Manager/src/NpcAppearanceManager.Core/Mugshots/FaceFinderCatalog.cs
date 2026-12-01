@@ -67,6 +67,17 @@ public sealed class FaceFinderCatalog
     }
 
     /// <summary>
+    /// A version of the FaceFinder mod: its name, or its name and more after a space or dash ("Faithful Faces - NPC
+    /// Overhaul" for FaceFinder's "Faithful Faces", which FaceFinder files under the High Poly Head version's page).
+    /// </summary>
+    public static bool IsVersionOf(string modName, FaceFinderMod mod)
+    {
+        var name = mod.Name.Trim();
+        return name.Length > 0 && modName.StartsWith(name, StringComparison.OrdinalIgnoreCase) &&
+               (modName.Length == name.Length || !char.IsLetterOrDigit(modName[name.Length]));
+    }
+
+    /// <summary>
     /// Faces in <paramref name="older"/> that FaceFinder has changed or removed since: their saved pictures are out
     /// of date ("Update FaceFinder" deletes them, so they're downloaded again).
     /// </summary>

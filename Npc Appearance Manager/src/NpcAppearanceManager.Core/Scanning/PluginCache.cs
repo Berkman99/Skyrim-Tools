@@ -26,8 +26,17 @@ public sealed class PluginCache : IDisposable
         {
             // Opened so Vortex can still deploy (replace the plugin in Data) while NAM is open.
             try { return SkyrimMod.CreateFromBinaryOverlay(p, GameSetup.Release, new BinaryReadParameters { FileSystem = SharedFileSystem.Instance }); }
-            catch { return null; }
+            catch (Exception ex)
+            {
+                _errors[p] = ex.Message;
+                return null;
+            }
         });
+
+    private readonly ConcurrentDictionary<string, string> _errors = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Why a plugin couldn't be opened (null: it could, or it wasn't tried).</summary>
+    public string? ErrorOf(string path) => _errors.GetValueOrDefault(path);
 
     private readonly ConcurrentDictionary<FormKey, string?> _raceNames = new();
 

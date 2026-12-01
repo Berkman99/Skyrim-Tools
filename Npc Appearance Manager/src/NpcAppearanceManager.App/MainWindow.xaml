@@ -8,6 +8,7 @@
         Background="{StaticResource WindowBrush}" Foreground="{StaticResource TextBrush}"
         FontFamily="Segoe UI" FontSize="13">
     <Window.Resources>
+        <DataTemplate DataType="{x:Type vm:ModPickerViewModel}"><views:ModPickerView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:NpcChooserViewModel}"><views:NpcChooserView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:FaceCopyViewModel}"><views:FaceCopyView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:BuildViewModel}"><views:BuildView /></DataTemplate>
@@ -51,13 +52,16 @@
                 <RadioButton DockPanel.Dock="Right" Style="{StaticResource StepButton}" Content="Settings"
                              Command="{Binding GoToSettingsCommand}" IsChecked="{Binding CurrentStep, Mode=OneWay, Converter={x:Static views:EnumMatch.Instance}, ConverterParameter=Settings}" />
                 <StackPanel Orientation="Horizontal">
-                    <RadioButton Style="{StaticResource StepButton}" Content="1  Pick faces"
+                    <RadioButton Style="{StaticResource StepButton}" Content="1  Pick mods"
+                                 Command="{Binding GoToModsCommand}" IsEnabled="{Binding ModPicker, Converter={x:Static views:NotNull.Instance}}"
+                                 IsChecked="{Binding CurrentStep, Mode=OneWay, Converter={x:Static views:EnumMatch.Instance}, ConverterParameter=Mods}" />
+                    <RadioButton Style="{StaticResource StepButton}" Content="2  Pick faces"
                                  Command="{Binding GoToNpcsCommand}" IsEnabled="{Binding Chooser, Converter={x:Static views:NotNull.Instance}}"
                                  IsChecked="{Binding CurrentStep, Mode=OneWay, Converter={x:Static views:EnumMatch.Instance}, ConverterParameter=Npcs}" />
-                    <RadioButton Style="{StaticResource StepButton}" Content="2  Copy faces"
+                    <RadioButton Style="{StaticResource StepButton}" Content="3  Copy faces"
                                  Command="{Binding GoToCopyCommand}" IsEnabled="{Binding CopyFaces, Converter={x:Static views:NotNull.Instance}}"
                                  IsChecked="{Binding CurrentStep, Mode=OneWay, Converter={x:Static views:EnumMatch.Instance}, ConverterParameter=Copy}" />
-                    <RadioButton Style="{StaticResource StepButton}" Content="3  Summary"
+                    <RadioButton Style="{StaticResource StepButton}" Content="4  Summary"
                                  Command="{Binding GoToBuildCommand}" IsEnabled="{Binding Build, Converter={x:Static views:NotNull.Instance}}"
                                  IsChecked="{Binding CurrentStep, Mode=OneWay, Converter={x:Static views:EnumMatch.Instance}, ConverterParameter=Build}" />
                     <TextBlock Text="{Binding SetupDescription}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="16,0,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />

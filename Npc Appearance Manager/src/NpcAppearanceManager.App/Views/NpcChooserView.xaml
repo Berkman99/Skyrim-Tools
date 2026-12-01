@@ -18,24 +18,23 @@
             <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                 <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Tag="Search NPCs by name, editor ID or form ID..." Padding="6,5" />
                 <DockPanel Margin="0,6,0,0">
-                    <CheckBox DockPanel.Dock="Right" Content="Show disabled" IsChecked="{Binding ShowDisabledOverhauls}" VerticalAlignment="Center" Margin="8,0,0,0"
-                              ToolTip="Also list face mods that are disabled in your mod list" />
-                    <ComboBox ItemsSource="{Binding ModFilters}" SelectedItem="{Binding ModFilter}" ToolTip="Only show NPCs this face mod has a face for"
-                              views:NoArrowKeys.Enabled="True" />
+                    <CheckBox DockPanel.Dock="Right" Content="Hide disabled" IsChecked="{Binding HideDisabled}" VerticalAlignment="Center" Margin="8,0,0,0"
+                              ToolTip="Hide NPCs that a disabled mod adds" />
+                    <views:SearchDropdown ItemsSource="{Binding ModFilters}" SelectedItem="{Binding ModFilter}" ToolTip="Only show NPCs with a face from this source: a face mod, the game, or an NPC mod (type to search)" />
                 </DockPanel>
                 <Grid Margin="0,6,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="3*" /></Grid.ColumnDefinitions>
                     <ComboBox ItemsSource="{Binding Genders}" SelectedItem="{Binding GenderFilter}" ToolTip="Only show NPCs of this gender"
                               views:NoArrowKeys.Enabled="True" />
-                    <ComboBox Grid.Column="2" ItemsSource="{Binding RaceFilters}" SelectedItem="{Binding RaceFilter}" ToolTip="Only show NPCs of this race"
-                              views:NoArrowKeys.Enabled="True" />
+                    <views:SearchDropdown Grid.Column="2" ItemsSource="{Binding RaceFilters}" SelectedItem="{Binding RaceFilter}" ToolTip="Only show NPCs of this race (type to search)" />
                 </Grid>
                 <CheckBox Content="Show NPCs with only one face" IsChecked="{Binding ShowSingleLook}" Margin="0,6,0,0" />
                 <CheckBox Content="Show generic NPCs" IsChecked="{Binding ShowGenericNpcs}" Margin="0,6,0,0"
                           ToolTip="Off: only named characters. On: also bandits, guards and other generic NPCs. An NPC you picked a face for always shows." />
                 <CheckBox Content="Show picks only" IsChecked="{Binding ShowPicksOnly}" Margin="0,6,0,0" ToolTip="Only list NPCs whose face you picked" />
+                <CheckBox Content="Hide picked" IsChecked="{Binding HidePicked}" Margin="0,6,0,0" ToolTip="Hide NPCs that have an amber or teal face" />
             </StackPanel>
-            <ListBox ItemsSource="{Binding View}" SelectedItem="{Binding SelectedNpc}" Loaded="ShowSelectedFirst" views:ScrollMemory.Offset="{Binding ListScroll}" BorderBrush="{StaticResource BorderBrush}"
+            <ListBox ItemsSource="{Binding View}" SelectionMode="Extended" SelectionChanged="NpcsSelected" Loaded="ShowSelectedFirst" views:ScrollMemory.Offset="{Binding ListScroll}" BorderBrush="{StaticResource BorderBrush}"
                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                 <ListBox.ItemContainerStyle>
@@ -52,10 +51,13 @@
                                            Text="{Binding LookCountText}" />
                                 <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
                                     <TextBlock.Style>
-                                        <!-- Amber: its face was picked -->
+                                        <!-- Amber: you picked its face. Teal: its face comes from a "Use for its NPCs" mod -->
                                         <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsChanged}" Value="True">
+                                                <DataTrigger Binding="{Binding IsTeal}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource TealBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsPicked}" Value="True">
                                                     <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -63,7 +65,21 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                             </DockPanel>
-                            <TextBlock Text="{Binding ChoiceText}" Foreground="{StaticResource AccentBrush}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding ChoiceText}" FontSize="11" TextTrimming="CharacterEllipsis" Visibility="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                        <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsTeal}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource TealBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsPicked}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </StackPanel>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
@@ -75,9 +91,20 @@
         <!-- Right: the available looks for the selected NPC -->
         <DockPanel Grid.Column="2" Margin="8,0,0,0">
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" ToolTip="Mugshot size">
-                    <TextBlock Text="Size" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <Slider Width="140" Minimum="120" Maximum="400" Value="{Binding PictureSize}" VerticalAlignment="Center" />
+                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" ToolTip="Mugshot size">
+                        <TextBlock Text="Size" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <Slider Width="140" Minimum="120" Maximum="400" Value="{Binding PictureSize}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <!-- What the face borders mean: a tiny border of each kind -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                        <Border Width="12" Height="12" BorderThickness="2" CornerRadius="2" BorderBrush="{StaticResource GameShownBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="The game shows it now" Style="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="6,0,14,0" />
+                        <Border Width="12" Height="12" BorderThickness="2" CornerRadius="2" BorderBrush="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="Your pick" Style="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="6,0,14,0" />
+                        <Border Width="12" Height="12" BorderThickness="2" CornerRadius="2" BorderBrush="{StaticResource TealBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="Use for its NPCs" Style="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="6,0,0,0" />
+                    </StackPanel>
                 </StackPanel>
                 <StackPanel>
                     <views:NpcTitle DataContext="{Binding SelectedNpc}" Visibility="{Binding Converter={StaticResource NullToCollapsed}}" />
@@ -91,7 +118,7 @@
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="Remove copied face" Command="{Binding RemoveCopyCommand}" VerticalAlignment="Center" Margin="12,0,0,0" />
                     <TextBlock TextWrapping="Wrap" VerticalAlignment="Center"
-                               Text="This NPC has a face copied in step 2 (Copy faces). Your pick here is only applied once the copy is removed." />
+                               Text="{Binding SelectedNpc.CopyBarText}" />
                 </DockPanel>
             </Border>
             <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -110,8 +137,10 @@
                                     <ContextMenu>
                                         <MenuItem Header="{Binding FavoriteMenuText}" Command="{Binding ToggleFavoriteCommand}"
                                                   Visibility="{Binding CanBeFavorite, Converter={StaticResource BoolToVisibility}}" />
-                                        <MenuItem Header="Use this mod for all its NPCs" Command="{Binding UseForAllCommand}" />
-                                        <MenuItem Header="Don't use this mod for all its NPCs" Command="{Binding DontUseForAllCommand}" />
+                                        <MenuItem Header="Use this mod for all its NPCs" Command="{Binding UseForAllCommand}"
+                                                  Visibility="{Binding CanUseForAll, Converter={StaticResource BoolToVisibility}}" />
+                                        <MenuItem Header="Don't use this mod for all its NPCs" Command="{Binding DontUseForAllCommand}"
+                                                  Visibility="{Binding CanUseForAll, Converter={StaticResource BoolToVisibility}}" />
                                         <MenuItem Header="Link a mugshot folder to this mod..." Command="{Binding LinkMugshotFolderCommand}" />
                                         <MenuItem Header="Open the mod's page" Command="{Binding OpenModPageCommand}"
                                                   Visibility="{Binding IsOnline, Converter={StaticResource BoolToVisibility}}" />
@@ -137,10 +166,19 @@
                                     <Setter TargetName="CaptionText" Property="Foreground" Value="{StaticResource WarningBrush}" />
                                     <Setter TargetName="Card" Property="ToolTip" Value="{Binding ToolTip}" />
                                 </DataTrigger>
-                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <DataTrigger Binding="{Binding Border}" Value="GameShown">
+                                    <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource GameShownBrush}" />
+                                    <Setter TargetName="Card" Property="BorderThickness" Value="3" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Border}" Value="Picked">
                                     <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
                                     <Setter TargetName="Card" Property="BorderThickness" Value="3" />
                                     <Setter TargetName="Card" Property="Background" Value="{StaticResource AccentSoftBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Border}" Value="UseMod">
+                                    <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource TealBrush}" />
+                                    <Setter TargetName="Card" Property="BorderThickness" Value="3" />
+                                    <Setter TargetName="Card" Property="Background" Value="{StaticResource TealSoftBrush}" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
@@ -152,9 +190,9 @@
         <DockPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="0,12,0,0">
             <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Next" VerticalAlignment="Center" Command="{Binding NextCommand}" Padding="18,7" />
             <Button DockPanel.Dock="Left" Content="Reset all picks" VerticalAlignment="Center" Command="{Binding ResetPicksCommand}" Margin="0"
-                    ToolTip="Puts every NPC back on the face the game shows now, as before you picked anything (asks first)" />
+                    ToolTip="Undoes all your picks (asks first). Your toggles in Pick mods stay." />
             <Button DockPanel.Dock="Left" Content="Reset pick" VerticalAlignment="Center" Command="{Binding ResetPickCommand}" Margin="8,0,0,0"
-                    ToolTip="Puts the selected NPC back on the face the game shows now" />
+                    ToolTip="Undoes your pick for the selected NPCs" />
             <Button DockPanel.Dock="Left" Content="Reset names" VerticalAlignment="Center" Command="{Binding ResetNamesCommand}" Margin="8,0,0,0"
                     ToolTip="Lists the NPCs you renamed, to give them their own names back" />
             <TextBlock DockPanel.Dock="Right" Text="{Binding PictureProgress}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="12,0"

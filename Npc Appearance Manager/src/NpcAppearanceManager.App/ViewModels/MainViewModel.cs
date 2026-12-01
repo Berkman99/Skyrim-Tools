@@ -9,7 +9,7 @@ using NpcAppearanceManager.Core.Settings;
 
 namespace NpcAppearanceManager.App.ViewModels;
 
-public enum Page { Npcs, Copy, Build, Settings }
+public enum Page { Mods, Npcs, Copy, Build, Settings }
 
 /// <summary>The app shell: holds the detected setup, reads every mod with faces, and moves between the steps.</summary>
 public partial class MainViewModel : ObservableObject
@@ -27,7 +27,15 @@ public partial class MainViewModel : ObservableObject
     public FaceFinderCatalog? Catalog { get; private set; }
 
     /// <summary>Which plugin a pluginless face was made for; set up in the background after the NPCs are read.</summary>
-    public Task<FacePlugins> FacePlugins { get; private set; } = Task.FromException<FacePlugins>(new InvalidOperationException("Not loaded yet."));
+    public Task<FacePlugins> FacePlugins { get; private set; } = NotLoaded();
+
+    // Before NPCs are read: a failed task whose error is marked as seen (else .NET reports it as an error when it's cleaned up).
+    private static Task<FacePlugins> NotLoaded()
+    {
+        var task = Task.FromException<FacePlugins>(new InvalidOperationException("Not loaded yet."));
+        _ = task.Exception;
+        return task;
+    }
 
     [ObservableProperty] private string _faceFinderStatus = "";
     private Task? _catalogDownload;
@@ -40,6 +48,7 @@ public partial class MainViewModel : ObservableObject
 
     public SettingsViewModel SettingsPage { get; }
     [ObservableProperty] private NpcChooserViewModel? _chooser;
+    [ObservableProperty] private ModPickerViewModel? _modPicker;
     [ObservableProperty] private FaceCopyViewModel? _copyFaces;
     [ObservableProperty] private BuildViewModel? _build;
     [ObservableProperty] private FavoritesViewModel? _favorites;
@@ -150,11 +159,11 @@ public partial class MainViewModel : ObservableObject
             {
                 var detected = Mo2Detector.Detect(_args);
                 if (detected != null)
-                    Setup = GameSetup.FromMo2(detected.Instance, detected.Profile, detected.HowFound);
+                    Setup = GameSetup.FromMo2(detected.Instance, detected.Profile, detected.HowFound, Settings.GameFolder);
                 else if (!string.IsNullOrWhiteSpace(Settings.Mo2IniPath) && File.Exists(Settings.Mo2IniPath))
                 {
                     var instance = Mo2Instance.Load(Settings.Mo2IniPath);
-                    Setup = GameSetup.FromMo2(instance, Settings.Mo2Profile ?? instance.SelectedProfile, "Saved Mod Organizer 2 instance");
+                    Setup = GameSetup.FromMo2(instance, Settings.Mo2Profile ?? instance.SelectedProfile, "Saved Mod Organizer 2 instance", Settings.GameFolder);
                 }
                 else return Fail(out problem, "Open this program from Mod Organizer 2, or set your MO2 instance below.");
             }
@@ -192,6 +201,8 @@ public partial class MainViewModel : ObservableObject
         };
         Core.Logging.NamLog.UseFolder(StorageLocation.Current);
         Core.Logging.NamLog.Write("Setup: " + SetupDescription);
+        var skyrimEsm = Setup.ResolvePluginPath("Skyrim.esm");
+        Core.Logging.NamLog.Write($"Skyrim folder: {Setup.GameFolder} · Skyrim.esm: {skyrimEsm ?? "NOT FOUND"} · {Setup.LoadOrder.Count:N0} plugins in the load order");
         ResetPlugins();
         UseOwnMugshotsFolder();
         Mugshots.Generator = SettingsPage.CreateGenerator(Setup);
@@ -264,6 +275,7 @@ public partial class MainViewModel : ObservableObject
         Index = null;
         Chooser?.StopPictures();
         Chooser = null;
+        ModPicker = null;
         CopyFaces = null;
         Favorites = null;
         Build = null;
@@ -288,28 +300,37 @@ public partial class MainViewModel : ObservableObject
     {
         if (Setup == null) return;
         var setup = Setup;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         await RunBusyAsync("Checking your mods...", async progress =>
         {
             var plugins = Plugins;
+            var timings = _loading = new LoadTimings();
+            timings.Start("Checking your mods");
             PreScan = await Task.Run(() => ModPreScanner.Scan(setup, progress));
             var withFaces = PreScan.Where(m => m.IsAppearanceMod).ToList();
             var all = PreScan;
-            Index = await Task.Run(() => NpcScanner.Scan(setup, withFaces, all, plugins, progress));
+            Index = await Task.Run(() => NpcScanner.Scan(setup, withFaces, all, plugins, progress, timings: timings));
+            _loading = null;
             if (Catalog == null && Settings.UseFaceFinder) { Catalog = await Task.Run(FaceFinderCatalog.Load); Mugshots.Catalog = Catalog; }
         });
         if (Index == null) return;
+        LogScan(Index, PreScan, clock.Elapsed);
         if (ArchiveHelper.UnreadableArchives is { Count: > 0 } broken)
+        {
+            foreach (var archive in broken) Core.Logging.NamLog.Write($"Couldn't read archive (damaged): {archive}");
             MessageBox.Show(Application.Current.MainWindow!,
                 string.Join("\n", broken.Select(a => $"Couldn't read {Path.GetFileName(a)} (damaged archive). Faces inside it are skipped.")),
                 AppSettings.AppName, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
         Chooser?.StopPictures();
         var plugins = Plugins;
         FacePlugins = Task.Run(() => new FacePlugins(setup, plugins));
         Chooser = new NpcChooserViewModel(this, Index);
+        ModPicker = new ModPickerViewModel(this, Chooser);
         CopyFaces = new FaceCopyViewModel(this, Chooser);
         Favorites = new FavoritesViewModel(this, Chooser);
         Build = new BuildViewModel(this);
-        ShowPage(Page.Npcs);
+        ShowPage(Page.Mods);
         if (Catalog != null) FaceFinderStatus = CatalogText(Catalog);
         else if (Settings.UseFaceFinder) UpdateFaceFinder();
         StartDownloadAll();
@@ -419,16 +440,46 @@ public partial class MainViewModel : ObservableObject
         _downloadAll = null;
     }
 
+    /// <summary>NAM.log: how many NPCs were read, and what was left out and why (a plugin that couldn't be read, a race NAM doesn't know).</summary>
+    private static void LogScan(NpcIndex index, IReadOnlyList<ModSummary> mods, TimeSpan took)
+    {
+        var report = index.Report;
+        var listed = index.Npcs.Count(n => !n.OnlyToCopy);
+        Core.Logging.NamLog.Write($"NPCs: {listed:N0} listed, {index.Npcs.Count - listed:N0} only as faces to copy, from {mods.Count(m => m.IsAppearanceMod):N0} mods with faces ({took.TotalSeconds:0} s). " +
+                                  $"Left out: {report.Creatures:N0} creatures, {report.Unreadable:N0} faces of NPCs that aren't in the load order.");
+        foreach (var plugin in report.UnreadablePlugins.Take(30)) Core.Logging.NamLog.Write("Couldn't read plugin: " + plugin);
+        if (report.UnreadablePlugins.Count > 30) Core.Logging.NamLog.Write($"...and {report.UnreadablePlugins.Count - 30:N0} more plugins that couldn't be read.");
+        if (report.UnknownRaces.Count > 0)
+            Core.Logging.NamLog.Write($"Races not recognised (their NPCs aren't listed): " +
+                                      string.Join(", ", report.UnknownRaces.OrderByDescending(r => r.Value).Take(20).Select(r => $"{r.Key} ({r.Value:N0} NPCs)")) +
+                                      (report.UnknownRaces.Count > 20 ? $" and {report.UnknownRaces.Count - 20:N0} more" : ""));
+    }
+
+    /// <summary>The steps of loading the NPC list while it loads (null otherwise): NAM.log gets the one under way if NAM is closed.</summary>
+    private LoadTimings? _loading;
+
+    private long _busySince;
+
+    /// <summary>NAM is closing: work still running fails as its files close, which is no error to report.</summary>
+    private bool _closing;
+
     public async Task RunBusyAsync(string message, Func<IProgress<string>, Task> work)
     {
         BusyMessage = message;
+        _busySince = System.Diagnostics.Stopwatch.GetTimestamp();
         var progress = new Progress<string>(m => BusyMessage = m);
         try { await work(progress); }
+        catch (Exception) when (_closing) { }
         catch (Exception ex)
         {
+            Core.Logging.NamLog.Write($"Failed while \"{BusyMessage}\": {ex}");
             MessageBox.Show(Application.Current.MainWindow!, ex.Message, AppSettings.AppName, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-        finally { BusyMessage = null; }
+        finally
+        {
+            BusyMessage = null;
+            _loading = null;
+        }
     }
 
     public void SaveSettings()
@@ -442,16 +493,19 @@ public partial class MainViewModel : ObservableObject
         CurrentStep = page;
         CurrentPage = page switch
         {
+            Page.Mods => (object?)ModPicker ?? SettingsPage,
             Page.Npcs => (object?)Chooser ?? SettingsPage,
             Page.Copy => (object?)CopyFaces ?? SettingsPage,
             Page.Build => (object?)Build ?? SettingsPage,
             _ => SettingsPage,
         };
         if (page == Page.Settings) SettingsPage.Refresh();
+        if (page == Page.Mods) ModPicker?.Start();
         if (page == Page.Copy) CopyFaces?.Start();
         if (page == Page.Build) Build?.RefreshSummary();
     }
 
+    [RelayCommand] private void GoToMods() { if (ModPicker != null) ShowPage(Page.Mods); }
     [RelayCommand] private void GoToNpcs() { if (Chooser != null) ShowPage(Page.Npcs); }
     [RelayCommand] private void GoToCopy() { if (CopyFaces != null) ShowPage(Page.Copy); }
     [RelayCommand] private void GoToBuild() { if (Build != null) ShowPage(Page.Build); }
@@ -541,6 +595,12 @@ public partial class MainViewModel : ObservableObject
     public void Shutdown()
     {
         if (_wiped) return; // a fresh start: nothing is saved
+        if (BusyMessage != null)
+        {
+            _closing = true;
+            Core.Logging.NamLog.Write($"NAM closed while still busy (\"{BusyMessage}\", {LoadTimings.Format(System.Diagnostics.Stopwatch.GetElapsedTime(_busySince))} in).");
+            if (_loading?.Current() is { } step) Core.Logging.NamLog.Write(step);
+        }
         StopDownloadAll();
         Chooser?.StopPictures();
         Chooser?.SaveChoices();

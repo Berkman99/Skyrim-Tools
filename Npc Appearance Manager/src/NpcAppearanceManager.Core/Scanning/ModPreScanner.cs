@@ -58,7 +58,7 @@ public static class ModPreScanner
     private static ModSummary ScanOne(ModFolder mod, GameSetup setup)
     {
         var plugins = mod.Plugins
-            .Select(p => (Name: p, Header: PluginHeader.TryRead(Path.Combine(mod.Path, p))))
+            .Select(p => (Name: p, Header: PluginHeader.TryRead(mod.PluginPath(p))))
             .Select(p => new PluginSummary(p.Name, setup.IsActive(p.Name), p.Header?.HasNpcRecords ?? false,
                 p.Header?.Masters ?? []))
             .ToList();

@@ -77,7 +77,7 @@ public sealed class PortraitCreatorGenerator : IMugshotGenerator
     {
         if (look.Faces.NifLoosePath != null) return look.Faces.NifLoosePath;
         if (look.Faces.NifArchive == null) return null;
-        var rel = FaceGenPaths.NifPath(look.Npc);
+        var rel = FaceGenPaths.NifPath(look.FaceNpc);
         var entry = ArchiveHelper.Find(look.Faces.NifArchive, rel);
         if (entry == null) return null;
         var dest = Path.Combine(AppSettings.CacheFolder, "Extracted", Safe(look.ModName), rel);

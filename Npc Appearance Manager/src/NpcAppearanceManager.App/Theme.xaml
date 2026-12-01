@@ -21,6 +21,11 @@
     <SolidColorBrush x:Key="GoodBrush" Color="#4CC38A" />
     <SolidColorBrush x:Key="TagBrush" Color="#21454B" />
     <SolidColorBrush x:Key="TagFacesOnlyBrush" Color="#2E3D58" />
+    <!-- Pick mods' toggles: teal "Use for its NPCs", red "Don't use for its NPCs"; white: the face the game shows now -->
+    <SolidColorBrush x:Key="TealBrush" Color="#14C9A8" />
+    <SolidColorBrush x:Key="TealSoftBrush" Color="#0E3A32" />
+    <SolidColorBrush x:Key="RedToggleBrush" Color="#FF5A5A" />
+    <SolidColorBrush x:Key="GameShownBrush" Color="#FFFFFF" />
 
     <!-- Window / text -->
     <Style TargetType="Window">

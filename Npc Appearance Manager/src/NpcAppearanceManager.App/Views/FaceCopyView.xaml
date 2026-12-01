@@ -30,24 +30,23 @@
                     <TextBlock Text="NPC 1 (gets the face)" FontWeight="SemiBold" Margin="0,0,0,6" />
                     <TextBox Text="{Binding Chooser.SearchText, UpdateSourceTrigger=PropertyChanged}" Tag="Search NPCs by name, editor ID or form ID..." Padding="6,5" />
                     <DockPanel Margin="0,6,0,0">
-                        <CheckBox DockPanel.Dock="Right" Content="Show disabled" IsChecked="{Binding Chooser.ShowDisabledOverhauls}" VerticalAlignment="Center" Margin="8,0,0,0"
-                                  ToolTip="Also list face mods that are disabled in your mod list" />
-                        <ComboBox ItemsSource="{Binding Chooser.ModFilters}" SelectedItem="{Binding Chooser.ModFilter}" ToolTip="Only show NPCs this face mod has a face for"
-                                  views:NoArrowKeys.Enabled="True" />
+                        <CheckBox DockPanel.Dock="Right" Content="Hide disabled" IsChecked="{Binding Chooser.HideDisabled}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                  ToolTip="Hide NPCs that a disabled mod adds" />
+                        <views:SearchDropdown ItemsSource="{Binding Chooser.ModFilters}" SelectedItem="{Binding Chooser.ModFilter}" ToolTip="Only show NPCs with a face from this source: a face mod, the game, or an NPC mod (type to search)" />
                     </DockPanel>
                     <Grid Margin="0,6,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="3*" /></Grid.ColumnDefinitions>
                     <ComboBox ItemsSource="{Binding Chooser.Genders}" SelectedItem="{Binding Chooser.GenderFilter}" ToolTip="Only show NPCs of this gender"
                               views:NoArrowKeys.Enabled="True" />
-                    <ComboBox Grid.Column="2" ItemsSource="{Binding TargetRaceFilters}" SelectedItem="{Binding Chooser.RaceFilter}" ToolTip="Only show NPCs of this race"
-                              views:NoArrowKeys.Enabled="True" />
+                    <views:SearchDropdown Grid.Column="2" ItemsSource="{Binding TargetRaceFilters}" SelectedItem="{Binding Chooser.RaceFilter}" ToolTip="Only show NPCs of this race (type to search)" />
                 </Grid>
                 <CheckBox Content="Show NPCs with only one face" IsChecked="{Binding Chooser.ShowSingleLook}" Margin="0,6,0,0" />
                 <CheckBox Content="Show generic NPCs" IsChecked="{Binding Chooser.ShowGenericNpcs}" Margin="0,6,0,0"
                           ToolTip="Off: only named characters. On: also bandits, guards and other generic NPCs. An NPC with a pick or copied face always shows." />
                     <CheckBox Content="Show picks only" IsChecked="{Binding Chooser.ShowPicksOnly}" Margin="0,6,0,0" ToolTip="Only list NPCs whose face you picked" />
+                    <CheckBox Content="Hide picked" IsChecked="{Binding Chooser.HidePicked}" Margin="0,6,0,0" ToolTip="Hide NPCs that have an amber or teal face" />
                 </StackPanel>
-                <ListBox x:Name="TargetList" PreviewMouseLeftButtonUp="NpcOneClicked" ItemsSource="{Binding TargetView}" SelectedItem="{Binding Target}" views:ScrollMemory.Offset="{Binding TargetScroll}" BorderBrush="{StaticResource BorderBrush}"
+                <ListBox x:Name="TargetList" PreviewMouseLeftButtonUp="NpcOneClicked" ItemsSource="{Binding TargetView}" SelectedItem="{Binding Target}" SelectionMode="Extended" SelectionChanged="CountSelected" views:ScrollMemory.Offset="{Binding TargetScroll}" BorderBrush="{StaticResource BorderBrush}"
                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemContainerStyle>
@@ -71,9 +70,12 @@
                                 <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center" Text="{Binding LookCountText}" />
                                 <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
                                     <TextBlock.Style>
-                                        <!-- Amber: a face was copied onto it -->
+                                        <!-- Teal: its face comes from a "Use for its NPCs" mod (as in Pick faces). Amber: a face was copied onto it -->
                                         <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
                                             <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsTeal}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource TealBrush}" />
+                                                </DataTrigger>
                                                 <DataTrigger Binding="{Binding HasCopy}" Value="True">
                                                     <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
                                                 </DataTrigger>
@@ -82,9 +84,11 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                             </DockPanel>
-                            <!-- Where the copied face comes from (only NPCs with one) -->
-                            <TextBlock Text="{Binding CopyText}" Foreground="{StaticResource AccentBrush}" FontSize="11" TextTrimming="CharacterEllipsis"
+                            <!-- Where the copied face comes from (only the selected NPC, and only NPCs with one) -->
+                            <Border Visibility="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="{Binding CopyText}" Foreground="{StaticResource AccentBrush}" FontSize="11" TextTrimming="CharacterEllipsis"
                                        Visibility="{Binding CopyText, Converter={StaticResource NullToCollapsed}}" />
+                            </Border>
                             </StackPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -97,24 +101,23 @@
                     <TextBlock Text="NPC 2 (face to copy)" FontWeight="SemiBold" Margin="0,0,0,6" />
                     <TextBox Text="{Binding SourceSearch, UpdateSourceTrigger=PropertyChanged}" Tag="Search NPCs by name, editor ID or form ID..." Padding="6,5" />
                     <DockPanel Margin="0,6,0,0">
-                        <CheckBox DockPanel.Dock="Right" Content="Show disabled" IsChecked="{Binding SourceShowDisabled}" VerticalAlignment="Center" Margin="8,0,0,0"
-                                  ToolTip="Also list face mods that are disabled in your mod list" />
-                        <ComboBox ItemsSource="{Binding SourceModFilters}" SelectedItem="{Binding SourceModFilter}" ToolTip="Only show NPCs this face mod has a face for"
-                                  views:NoArrowKeys.Enabled="True" />
+                        <CheckBox DockPanel.Dock="Right" Content="Hide disabled" IsChecked="{Binding SourceHideDisabled}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                  ToolTip="Hide NPCs that a disabled mod adds" />
+                        <views:SearchDropdown ItemsSource="{Binding SourceModFilters}" SelectedItem="{Binding SourceModFilter}" ToolTip="Only show NPCs with a face from this source: a face mod, the game, or an NPC mod (type to search)" />
                     </DockPanel>
                     <Grid Margin="0,6,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="3*" /></Grid.ColumnDefinitions>
                     <ComboBox ItemsSource="{Binding Chooser.Genders}" SelectedItem="{Binding SourceGenderFilter}" ToolTip="Only show NPCs of this gender"
                               views:NoArrowKeys.Enabled="True" />
-                    <ComboBox Grid.Column="2" ItemsSource="{Binding SourceRaceFilters}" SelectedItem="{Binding SourceRaceFilter}" ToolTip="Only show NPCs of this race"
-                              views:NoArrowKeys.Enabled="True" />
+                    <views:SearchDropdown Grid.Column="2" ItemsSource="{Binding SourceRaceFilters}" SelectedItem="{Binding SourceRaceFilter}" ToolTip="Only show NPCs of this race (type to search)" />
                 </Grid>
                 <CheckBox Content="Show NPCs with only one face" IsChecked="{Binding SourceShowSingleLook}" Margin="0,6,0,0" />
                 <CheckBox Content="Show generic NPCs" IsChecked="{Binding SourceShowGenericNpcs}" Margin="0,6,0,0"
                           ToolTip="Off: only named characters. On: also bandits, guards and other generic NPCs. An NPC with a pick or copied face always shows." />
                     <CheckBox Content="Show picks only" IsChecked="{Binding SourceShowPicksOnly}" Margin="0,6,0,0" ToolTip="Only list NPCs whose face you picked" />
+                    <CheckBox Content="Hide picked" IsChecked="{Binding SourceHidePicked}" Margin="0,6,0,0" ToolTip="Hide NPCs that have an amber or teal face" />
                 </StackPanel>
-                <ListBox x:Name="SourceList" ItemsSource="{Binding SourceView}" SelectedItem="{Binding Source}" views:ScrollMemory.Offset="{Binding SourceScroll}" SelectionChanged="ShowSelected" BorderBrush="{StaticResource BorderBrush}"
+                <ListBox x:Name="SourceList" ItemsSource="{Binding SourceView}" SelectedItem="{Binding Source}" SelectionMode="Extended" views:ScrollMemory.Offset="{Binding SourceScroll}" SelectionChanged="ShowSelected" BorderBrush="{StaticResource BorderBrush}"
                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemContainerStyle>
@@ -142,7 +145,7 @@
                                                     <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
                                                 </DataTrigger>
                                                 <!-- Amber: its face was picked in Pick faces -->
-                                                <DataTrigger Binding="{Binding IsChanged}" Value="True">
+                                                <DataTrigger Binding="{Binding IsLocked}" Value="True">
                                                     <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
                                                 </DataTrigger>
                                                 <!-- Amber: a face was copied onto it -->
@@ -234,7 +237,7 @@
         <DockPanel Grid.Row="2" Grid.ColumnSpan="3" Margin="0,12,0,0">
             <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Next" VerticalAlignment="Center" Command="{Binding NextCommand}" Padding="18,7" />
             <Button DockPanel.Dock="Left" Content="Reset all picks" VerticalAlignment="Center" Command="{Binding ResetPicksCommand}" Margin="0"
-                    ToolTip="Takes off every copied face (asks first). Picks in step 1 and names stay." />
+                    ToolTip="Takes off every copied face (asks first). Picks in step 2 and names stay." />
             <Button DockPanel.Dock="Left" Content="Reset pick" VerticalAlignment="Center" Command="{Binding ResetPickCommand}" Margin="8,0,0,0"
                     ToolTip="Takes the copied face off the selected NPC 1" />
             <Button DockPanel.Dock="Left" Content="Reset names" VerticalAlignment="Center" Command="{Binding Chooser.ResetNamesCommand}" Margin="8,0,0,0"

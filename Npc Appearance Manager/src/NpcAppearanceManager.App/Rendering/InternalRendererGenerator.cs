@@ -79,8 +79,8 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
             {
                 var linkCache = await (_linkCache ??= Task.Run(BuildLinkCache));
                 // Face files inside an archive are taken from that exact archive, never another mod's copy.
-                var head = look.Faces.NifLoosePath ?? Extract(look.Faces.NifArchive, FaceGenPaths.NifPath(look.Npc), temp) ?? FaceGenPaths.NifPath(look.Npc);
-                var tint = look.Faces.DdsLoosePath ?? Extract(look.Faces.DdsArchive, FaceGenPaths.DdsPath(look.Npc), temp) ?? FaceGenPaths.DdsPath(look.Npc);
+                var head = look.Faces.NifLoosePath ?? Extract(look.Faces.NifArchive, FaceGenPaths.NifPath(look.FaceNpc), temp) ?? FaceGenPaths.NifPath(look.FaceNpc);
+                var tint = look.Faces.DdsLoosePath ?? Extract(look.Faces.DdsArchive, FaceGenPaths.DdsPath(look.FaceNpc), temp) ?? FaceGenPaths.DdsPath(look.FaceNpc);
                 var paths = Resolve(look, linkCache, head, tint);
                 if (paths == null) return false;
 
@@ -209,12 +209,13 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
             var owner = _setup.PluginOwner(plugin);
             if (owner != null && owner != look.Source.Mod && !helpers.Contains(owner)) helpers.Add(owner);
         }
-        AddOwner(look.Npc.ModKey.FileName);
+        AddOwner(look.FaceNpc.ModKey.FileName);
         foreach (var master in look.Source.Plugins.SelectMany(p => p.Masters)) AddOwner(master);
         foreach (var mod in helpers.OrderBy(m => m.Priority))
-            scopes.Add(new RenderScope(mod.Path, mod.Plugins.ToList()));
+            scopes.Add(new RenderScope(mod.Path, mod.TopPlugins.ToList()));
 
-        scopes.Add(new RenderScope(look.Source.Mod.Path, look.Source.Plugins.Select(p => p.FileName).ToList()));
+        // The folder's own files only: a plugin in "optional" only gives the record (see Resolve).
+        scopes.Add(new RenderScope(look.Source.Mod.Path, look.Source.Mod.TopPlugins.ToList()));
         return scopes;
     }
 
@@ -222,7 +223,7 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
     {
         // The look's own plugins win over the load order, so the picture shows that mod's version.
         var modPlugins = look.Source.Plugins
-            .Select(p => look.Source.Mod.IsGameDataFolder ? _plugins.Get(p.FileName) : _plugins.GetByPath(Path.Combine(look.Source.Mod.Path, p.FileName)))
+            .Select(p => look.Source.Mod.IsGameDataFolder ? _plugins.Get(p.FileName) : _plugins.GetByPath(look.Source.Mod.PluginPath(p.FileName)))
             .OfType<ISkyrimModGetter>().Reverse().ToList();
 
         T? Get<T>(IFormLinkGetter<T> link) where T : class, IMajorRecordGetter
@@ -236,7 +237,7 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
         // An original look uses its own source's version of the record (the one its face was made for).
         var npc = look.RecordFrom is { } from
             ? linkCache.ResolveAllContexts<INpc, INpcGetter>(look.Npc).FirstOrDefault(c => from.Contains(c.ModKey))?.Record
-            : Get(look.Npc.ToLink<INpcGetter>());
+            : Get(look.FaceNpc.ToLink<INpcGetter>());
         if (npc == null) return null;
         var sex = npc.Configuration.Flags.HasFlag(NpcConfiguration.Flag.Female) ? RenderSex.Female : RenderSex.Male;
         var race = Get(npc.Race);
@@ -432,7 +433,7 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
         public void LogError(string message, Exception ex) => Write(message + " " + ex.Message);
         public IDisposable PushDiagnosticSink(Action<string>? sink) => new Noop();
 
-        private static void Write(string line) => Core.Logging.NamLog.Write("Renderer: " + line);
+        private static void Write(string line) => Core.Logging.NamLog.Repeated("Mugshot maker error", "Mugshot maker: " + line);
 
         private sealed class Noop : IDisposable { public void Dispose() { } }
     }

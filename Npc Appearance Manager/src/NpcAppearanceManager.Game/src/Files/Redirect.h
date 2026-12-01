@@ -19,6 +19,12 @@ namespace NAM::Files::Redirect
     /// A listed game path whose file wasn't found (its mod was removed, or renamed and not found by its Nexus ID).
     bool IsMissing(std::string_view a_gamePath);
 
+    /// A mod that's off in the profile being played (false when NAM can't tell which mods are on).
+    bool IsModOff(std::string_view a_mod);
+
     /// Opens every served path through the game's own loader and compares it with its source. Logs the failures and a count.
     void SelfCheck();
+
+    /// The game has opened this listed file from NAM since it started (it asks for a face file the first time it loads it).
+    bool WasServed(std::string_view a_gamePath);
 }

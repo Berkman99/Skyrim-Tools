@@ -13,6 +13,12 @@ public sealed class FaceFiles
 
     public bool HasNif => NifLoosePath != null || NifArchive != null;
     public bool HasDds => DdsLoosePath != null || DdsArchive != null;
+
+    /// <summary>
+    /// A face: the face mesh is the face, so a mod with only face meshes (Botox, say) has faces too; those go with the NPC's
+    /// own face tint. A face tint alone is an add-on's part.
+    /// </summary>
+    public bool IsFace => HasNif;
 }
 
 /// <summary>One available look for an NPC: "this NPC as it appears in this mod".</summary>
@@ -31,6 +37,18 @@ public sealed class NpcLook
 
     /// <summary>For an original look: the plugins whose (latest) version of the NPC record goes with its face.</summary>
     public IReadOnlySet<ModKey>? RecordFrom { get; init; }
+
+    /// <summary>
+    /// A look the mod gives this NPC from another NPC of its own (SkyPatcher's copyVisualStyle): that NPC, whose record
+    /// and face files it is. Null for a look of the NPC's own.
+    /// </summary>
+    public FormKey? LookOf { get; init; }
+
+    /// <summary>The NPC whose record and face files the look is: <see cref="LookOf"/>, else <see cref="Npc"/>.</summary>
+    public FormKey FaceNpc => LookOf ?? Npc;
+
+    /// <summary>The body SkyPatcher gives the NPC with the look, when it isn't the one on the look's record.</summary>
+    public FormKey? Skin { get; init; }
 
     public string ModName => Source.Mod.Name;
     public bool IsFacesOnly => SourcePlugin == null;
@@ -76,6 +94,12 @@ public sealed class NpcEntry
     /// <summary>The look the game shows right now (null: none of the looks, so the original). Picks start here.</summary>
     public NpcLook? DefaultLook { get; init; }
 
+    /// <summary>Not in the game (its mod isn't installed or is off): only a face to copy onto NPCs that are.</summary>
+    public bool OnlyToCopy { get; init; }
+
+    /// <summary>Added by a mod that's installed but disabled ("Hide disabled" hides it; it's in the game once the mod is on).</summary>
+    public bool FromDisabledMod { get; init; }
+
     /// <summary>The original is one of the loaded looks (the NPC's own mod has a face for it).</summary>
     public bool OriginalIsLook => Original != null && Looks.Contains(Original);
 
@@ -101,4 +125,26 @@ public sealed class NpcIndex
 {
     public required IReadOnlyList<NpcEntry> Npcs { get; init; }
     public required IReadOnlyDictionary<string, ModDetails> Mods { get; init; }
+
+    /// <summary>What reading the NPCs left out, and why (written to NAM.log).</summary>
+    public ScanReport Report { get; init; } = new();
+}
+
+/// <summary>NPCs reading left out, by reason, for NAM.log.</summary>
+public sealed class ScanReport
+{
+    /// <summary>Load order plugins that couldn't be opened (their NPCs are missing).</summary>
+    public List<string> UnreadablePlugins { get; } = [];
+
+    /// <summary>NPCs of creature races (not listed on purpose).</summary>
+    public int Creatures { get; set; }
+
+    /// <summary>Races with a face (not creatures) that aren't one of NAM's races: race → how many NPCs.</summary>
+    public Dictionary<string, int> UnknownRaces { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>NPCs whose record couldn't be read.</summary>
+    public int Unreadable { get; set; }
+
+    /// <summary>NPCs that aren't in the game (their plugin is off or missing), listed only as faces to copy, or not at all.</summary>
+    public int NotInGame { get; set; }
 }

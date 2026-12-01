@@ -23,12 +23,26 @@ public static class NpcRaces
         return Labels.Count;
     }
 
+    /// <summary>
+    /// The game's own races by editor ID (also their vampire and other variants, "NordRaceVampire"): known in every
+    /// language, where the in-game name is translated.
+    /// </summary>
+    private static readonly (string EditorId, string Label)[] GameRaces =
+    [
+        ("NordRace", "Nord"), ("ImperialRace", "Imperial"), ("BretonRace", "Breton"), ("RedguardRace", "Redguard"),
+        ("DarkElfRace", "Dark Elf"), ("HighElfRace", "High Elf"), ("WoodElfRace", "Wood Elf"), ("OrcRace", "Orc"),
+        ("ArgonianRace", "Argonian"), ("KhajiitRace", "Khajiit"), ("ElderRace", "Elder"), ("DremoraRace", "Dremora"),
+    ];
+
     /// <summary>The race filter's label for a race, or null when its NPCs aren't listed.</summary>
     public static string? LabelOf(IRaceGetter race, string? name)
     {
         if (race.Flags.HasFlag(Race.Flag.Child) && race.Flags.HasFlag(Race.Flag.FaceGenHead)) return "Child";
-        if (string.Equals(name, "Old People Race", StringComparison.OrdinalIgnoreCase)) return "Elder";
         if (race.EditorID?.Contains("SnowElfRace", StringComparison.OrdinalIgnoreCase) == true) return "Snow Elf";
+        foreach (var (editorId, label) in GameRaces)
+            if (race.EditorID?.StartsWith(editorId, StringComparison.OrdinalIgnoreCase) == true) return label;
+        // Other races (a mod's own) by their in-game name.
+        if (string.Equals(name, "Old People Race", StringComparison.OrdinalIgnoreCase)) return "Elder";
         return Labels.FirstOrDefault(l => string.Equals(l, name, StringComparison.OrdinalIgnoreCase) && l is not ("Elder" or "Child" or "Snow Elf"));
     }
 }

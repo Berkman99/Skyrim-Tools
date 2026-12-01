@@ -71,6 +71,21 @@ public sealed class ProfileSelections
 
     /// <summary>Faces you saved as favorites, newest first: the NPC (FormKey text) and which of its faces (a pick key).</summary>
     public List<FaceCopy> Favorites { get; set; } = [];
+
+    /// <summary>Pick mods' teal mods ("Use for its NPCs"), in the order you dragged them: a later one wins.</summary>
+    public List<string> UseMods { get; set; } = [];
+
+    /// <summary>The mod selected last in Pick mods.</summary>
+    public string? LastPickedMod { get; set; }
+
+    /// <summary>Pick mods' red mods ("Don't use for its NPCs"), in the order you set them.</summary>
+    public List<string> DontUseMods { get; set; } = [];
+
+    /// <summary>
+    /// Picks the old right-click "Use / Don't use this mod for all its NPCs" saved for every NPC of the mod (not picked by
+    /// you) were taken off, once, after Pick mods' toggles took over.
+    /// </summary>
+    public bool OldModPicksCleared { get; set; }
 }
 
 /// <summary>Settings saved next to the program as NpcAppearanceManager.settings.json.</summary>
@@ -95,7 +110,10 @@ public sealed class AppSettings
 
     /// <summary>"Show picks only": shared by Pick faces and Copy faces' NPC 1 list.</summary>
     public bool ShowPicksOnly { get; set; }
-    public bool ShowDisabledOverhauls { get; set; }
+
+    /// <summary>"Hide disabled" (NPCs a disabled mod adds) and "Hide picked" (amber or teal NPCs): shared by Pick faces and Copy faces' NPC 1 list.</summary>
+    public bool HideDisabledNpcs { get; set; }
+    public bool HidePickedNpcs { get; set; }
 
     /// <summary>Gender and race filters, shared by Pick faces and Copy faces' NPC 1 list (null: all).</summary>
     public string? NpcGenderFilter { get; set; }
@@ -111,7 +129,10 @@ public sealed class AppSettings
 
     /// <summary>"Show picks only" on Copy faces' NPC 2 list (its own).</summary>
     public bool CopyShowPicksOnly { get; set; }
-    public bool CopyShowDisabledOverhauls { get; set; }
+
+    /// <summary>"Hide disabled" and "Hide picked" on Copy faces' NPC 2 list (its own).</summary>
+    public bool CopyHideDisabledNpcs { get; set; }
+    public bool CopyHidePickedNpcs { get; set; }
     public string? CopyGenderFilter { get; set; }
     public string? CopyRaceFilter { get; set; }
 
@@ -126,6 +147,9 @@ public sealed class AppSettings
     public double CopyTargetScroll { get; set; }
     public double CopySourceScroll { get; set; }
     public double PictureSize { get; set; } = 230;
+
+    /// <summary>Pick mods' own mugshot size (not shared with Pick faces and Copy faces).</summary>
+    public double ModPictureSize { get; set; } = 230;
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }
     public double? WindowWidth { get; set; }

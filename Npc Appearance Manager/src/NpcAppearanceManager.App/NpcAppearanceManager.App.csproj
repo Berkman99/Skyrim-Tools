@@ -8,12 +8,14 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>NpcAppearanceManager.App</RootNamespace>
     <AssemblyName>NPC Appearance Manager</AssemblyName>
-    <Version>1.3.5</Version>
+    <Version>1.5.7</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>NPC Appearance Manager</Product>
     <Company>NPC Appearance Manager</Company>
     <!-- The tool is English only: no .NET translation folders. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- NiflySharp's package lists its native niflycpp.dll as a .NET reference; the build only notes it can't read it. -->
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3246</MSBuildWarningsAsMessages>
     <!-- No .pdb files next to the exe in a release. -->
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <!-- MO2 hooks launched programs (USVFS). With Windows' CET shadow stack enabled the process crashes at

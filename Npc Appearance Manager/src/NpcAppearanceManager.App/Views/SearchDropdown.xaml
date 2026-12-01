@@ -1,0 +1,25 @@
+<UserControl x:Class="NpcAppearanceManager.App.Views.SearchDropdown"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- A dropdown you can type in: the list below shows the choices whose name has what you typed -->
+    <Grid>
+        <TextBox x:Name="Input" Padding="3,0,24,0" VerticalContentAlignment="Center" Height="28" />
+        <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0" Data="M 0 0 L 4 4 L 8 0" IsHitTestVisible="False"
+              Stroke="{StaticResource MutedTextBrush}" StrokeThickness="1.5" />
+        <Popup x:Name="DropPopup" PlacementTarget="{Binding ElementName=Input}" Placement="Bottom" StaysOpen="True" AllowsTransparency="True"
+               Focusable="False" Closed="DropClosed">
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4"
+                    MinWidth="{Binding ActualWidth, ElementName=Input}" MaxHeight="360" Margin="0,2,0,0">
+                <ListBox x:Name="List" BorderThickness="0" Background="Transparent" Focusable="False"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" PreviewMouseLeftButtonUp="ListClicked">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                            <Setter Property="Focusable" Value="False" />
+                            <Setter Property="Padding" Value="8,5" />
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                </ListBox>
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

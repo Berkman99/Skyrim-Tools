@@ -56,6 +56,26 @@ public sealed class SummaryEntry
     public required string AfterMod { get; init; }
 }
 
+/// <summary>
+/// Summary's folded line for one Pick mods toggle: a mod and the NPCs it changes. Their mugshots load when it's opened.
+/// </summary>
+public sealed partial class SummaryGroup(string name, IReadOnlyList<NpcRowViewModel> rows, Func<IReadOnlyList<NpcRowViewModel>, IReadOnlyList<SummaryEntry>> cards) : ObservableObject
+{
+    public string Name { get; } = name;
+    public int Count => rows.Count;
+    public string Header => $"{Name} · {(Count == 1 ? "1 NPC" : $"{Count:N0} NPCs")}";
+
+    /// <summary>The NPCs' cards, made the first time the line is opened.</summary>
+    [ObservableProperty] private IReadOnlyList<SummaryEntry> _entries = [];
+
+    [ObservableProperty] private bool _isOpen;
+
+    partial void OnIsOpenChanged(bool value)
+    {
+        if (value && Entries.Count == 0) Entries = cards(rows);
+    }
+}
+
 /// <summary>A requirement that isn't installed, with its page.</summary>
 public sealed partial class Requirement(string name, string url, Action<string> report)
 {
@@ -65,7 +85,7 @@ public sealed partial class Requirement(string name, string url, Action<string> 
     private void Open() => UrlOpener.Open(url, report);
 }
 
-/// <summary>Step 3, Summary: every NPC whose face or name changes, and Save, which puts the picks in the game.</summary>
+/// <summary>Step 4, Summary: every NPC whose face or name changes, and Save, which puts the picks in the game.</summary>
 public partial class BuildViewModel : ObservableObject
 {
     private readonly MainViewModel _main;
@@ -83,17 +103,28 @@ public partial class BuildViewModel : ObservableObject
     public ObservableCollection<SummaryEntry> Copied { get; } = [];
     public ObservableCollection<Requirement> Missing { get; } = [];
 
+    /// <summary>After your picks, folded: NPCs given a face by a "Use for its NPCs" mod, one line per mod (in Pick mods' order).</summary>
+    public ObservableCollection<SummaryGroup> UseGroups { get; } = [];
+
+    /// <summary>After those, folded: NPCs whose face a "Don't use" mod would give, one line per mod (in the order they were set).</summary>
+    public ObservableCollection<SummaryGroup> DontUseGroups { get; } = [];
+
+    [ObservableProperty] private bool _isUseOpen;
+    [ObservableProperty] private bool _isDontUseOpen;
+    public bool HasUseGroups => UseGroups.Count > 0;
+    public bool HasDontUseGroups => DontUseGroups.Count > 0;
+
     /// <summary>Mods you picked faces from but don't have installed; Save waits until they are.</summary>
     public ObservableCollection<MissingMod> ToInstall { get; } = [];
 
-    public string PickedTitle => $"Picked faces ({Picked.Count:N0})";
+    public string PickedTitle => $"Picked faces ({Picked.Count + UseGroups.Concat(DontUseGroups).Sum(g => g.Count):N0})";
     public string CopiedTitle => $"Copied faces ({Copied.Count:N0})";
 
     /// <summary>
     /// Save waits only for what's required: SKSE, Address Library and the mods you picked faces from. With nothing changed
     /// since the last Save (picks, copies, names and add-ons), there's nothing to save.
     /// </summary>
-    public bool CanSave => HasUnsaved && Missing.Count == 0 && ToInstall.Count == 0 && !NamSkseMissing && !IsSaving;
+    public bool CanSave => Missing.Count == 0 && ToInstall.Count == 0 && !NamSkseMissing && !IsSaving;
 
     partial void OnHasUnsavedChanged(bool value) => NotifySave();
 
@@ -104,12 +135,9 @@ public partial class BuildViewModel : ObservableObject
     private void EditAddOns()
     {
         var selections = _main.Selections;
-        // Ticks from before NAM noted what it asked are answers too. Ones NAM now links by itself (by plugin or name) are
-        // always used, so they aren't listed.
-        var byName = _main.PreScan.GroupBy(m => m.Mod.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        bool Linked(string[] p) => byName.TryGetValue(p[0], out var face) && byName.TryGetValue(p[1], out var addOn) && AddOnScan.BelongsTo(addOn, face);
+        // Ticks from before NAM noted what it asked are answers too.
         var groups = selections.AddOnsAsked.Concat(selections.AddOns)
-            .Select(k => k.Split('|', 2)).Where(p => p.Length == 2 && !Linked(p))
+            .Select(k => k.Split('|', 2)).Where(p => p.Length == 2)
             .GroupBy(p => p[0], StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase)
             .Select(g => new AddOnGroup(g.Key, g.Select(p => p[1]).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase).ToList())
@@ -144,6 +172,42 @@ public partial class BuildViewModel : ObservableObject
 
     public BuildViewModel(MainViewModel main) => _main = main;
 
+    /// <summary>
+    /// Save's lines for NAM.log, one per kind instead of one per NPC: the same add-on question or warning about many NPCs
+    /// becomes one line with how many, and a few of them by name.
+    /// </summary>
+    public static IEnumerable<string> Grouped(IEnumerable<string> lines)
+    {
+        var groups = new List<(string Key, string Line, List<string> Npcs)>();
+        foreach (var line in lines)
+        {
+            string key, npc;
+            var at = line.IndexOf(": it changes ", StringComparison.Ordinal);
+            if (line.StartsWith("Asking whether", StringComparison.Ordinal) && at > 0)
+            {
+                key = line[..at];
+                npc = line[(at + ": it changes ".Length)..].Split("'s ")[0];
+            }
+            else if (System.Text.RegularExpressions.Regex.Match(line, @"^(?<who>.+?) \((?<key>[0-9A-Fa-f]{6}:[^)]+)\)(?<rest>.*)$") is { Success: true } m)
+            {
+                key = "\u0001" + m.Groups["rest"].Value;
+                npc = m.Groups["who"].Value;
+            }
+            else { key = line; npc = ""; }
+            var group = groups.FindIndex(g => g.Key == key);
+            if (group < 0) groups.Add((key, line, [npc]));
+            else groups[group].Npcs.Add(npc);
+        }
+        foreach (var (key, line, npcs) in groups)
+        {
+            if (npcs.Count == 1) { yield return line; continue; }
+            var some = string.Join(", ", npcs.Take(3)) + (npcs.Count > 3 ? ", ..." : "");
+            yield return key.StartsWith('\u0001')
+                ? $"{npcs.Count} NPCs{key[1..]} ({some})"
+                : $"{key}: it changes {npcs.Count} NPCs ({some}).";
+        }
+    }
+
     /// <summary>Fills Summary from the current picks.</summary>
     public void RefreshSummary()
     {
@@ -154,10 +218,24 @@ public partial class BuildViewModel : ObservableObject
         _pictures = new CancellationTokenSource();
         Picked.Clear();
         Copied.Clear();
+        UseGroups.Clear();
+        DontUseGroups.Clear();
         var tiles = new List<LookTileViewModel>();
+        var byUse = new Dictionary<string, List<NpcRowViewModel>>();
+        var byDontUse = new Dictionary<string, List<NpcRowViewModel>>();
         // Only NPCs that change: building every NPC's faces (thousands) would freeze the window.
         foreach (var row in chooser.Rows.Where(r => r.HasCopy || r.IsChanged || r.CustomName != null))
         {
+            // Changed by a Pick mods toggle, not by you: in its mod's folded line, its cards made when that's opened.
+            var groups = row.HasCopy || row.IsPicked || !row.IsChanged ? null
+                : row.UseMod != null ? byUse : row.SkippedMod != null ? byDontUse : null;
+            if (groups != null)
+            {
+                var mod = row.UseMod ?? row.SkippedMod!;
+                if (!groups.TryGetValue(mod, out var list)) groups[mod] = list = [];
+                list.Add(row);
+                continue;
+            }
             var before = chooser.FaceTile(row, NpcRowViewModel.DefaultChoice(row.Entry));
             if (row.Copy is { } copy)
             {
@@ -187,6 +265,26 @@ public partial class BuildViewModel : ObservableObject
             }
         }
         chooser.LoadTiles(tiles, _pictures.Token);
+        var token = _pictures.Token;
+        IReadOnlyList<SummaryEntry> Cards(IReadOnlyList<NpcRowViewModel> rows)
+        {
+            var cards = rows.OrderBy(r => r.DisplayName, StringComparer.CurrentCultureIgnoreCase).Select(row => new SummaryEntry
+            {
+                Before = chooser.FaceTile(row, NpcRowViewModel.DefaultChoice(row.Entry)),
+                After = chooser.FaceTile(row, row.ChosenMod),
+                BeforeName = row.Entry.DisplayName,
+                AfterName = row.CustomName,
+                AfterMod = row.ChoiceText,
+            }).ToList();
+            chooser.LoadTiles(cards.SelectMany(e => new[] { e.Before, e.After }).OfType<LookTileViewModel>().ToList(), token);
+            return cards;
+        }
+        foreach (var mod in _main.Selections.UseMods)
+            if (byUse.TryGetValue(mod, out var list)) UseGroups.Add(new SummaryGroup(mod, list, Cards));
+        foreach (var mod in _main.Selections.DontUseMods)
+            if (byDontUse.TryGetValue(mod, out var list)) DontUseGroups.Add(new SummaryGroup(mod, list, Cards));
+        OnPropertyChanged(nameof(HasUseGroups));
+        OnPropertyChanged(nameof(HasDontUseGroups));
         OnPropertyChanged(nameof(PickedTitle));
         OnPropertyChanged(nameof(CopiedTitle));
 
@@ -284,7 +382,7 @@ public partial class BuildViewModel : ObservableObject
             // Add-ons NAM can't link to their face mod, not asked about before: you say which to use, then it saves.
             if (report.Questions.Count > 0)
             {
-                foreach (var why in report.Warnings.Where(w => w.StartsWith("Asking whether", StringComparison.Ordinal))) NamLog.Write("Save: " + why);
+                foreach (var why in Grouped(report.Warnings.Where(w => w.StartsWith("Asking whether", StringComparison.Ordinal)))) NamLog.Write("Save: " + why);
                 ProgressText = "";
                 var window = new AddOnsWindow(report.Questions, selections.AddOns) { Owner = Application.Current.MainWindow };
                 if (window.ShowDialog() != true) return;
@@ -301,8 +399,8 @@ public partial class BuildViewModel : ObservableObject
             selections.AddOnsLikelyNot = report.LikelyNotAddOns.ToList();
             NamLog.Write($"Save: {report.NpcsChanged} faces picked, {report.FacesCopied} copied, {report.NpcsRenamed} renamed, " +
                          $"{report.FilesServed} files served, {report.FormsMade} forms made.");
-            foreach (var warning in report.Warnings) NamLog.Write("Save warning: " + warning);
-            NamLog.Write("Save took " + string.Join(", ", report.Timings.Select(t => $"{t.Step} {t.Seconds:0.00} s")));
+            foreach (var warning in Grouped(report.Warnings.Where(w => !w.StartsWith("Asking whether", StringComparison.Ordinal)))) NamLog.Write("Save warning: " + warning);
+            NamLog.Write("Save took " + string.Join(", ", report.Timings.Select(t => $"{t.Step} {t.Seconds:0.00} s")) + $" (meshes read {report.MeshesRead}, remembered {report.MeshesReused})");
 
             _main.Selections.SavedPicks = PicksText(chooser);
             OnPropertyChanged(nameof(HasAddOnAnswers));

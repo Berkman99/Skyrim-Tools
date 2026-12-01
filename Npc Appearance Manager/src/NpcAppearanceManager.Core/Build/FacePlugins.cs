@@ -32,13 +32,13 @@ public sealed class FacePlugins
     /// adds the NPC) or nothing fits.
     /// </summary>
     public ModKey? PluginFor(NpcLook look) =>
-        _results.GetOrAdd((look.Npc, look.Source.Mod.Path), _ => Find(look));
+        _results.GetOrAdd((look.FaceNpc, look.Source.Mod.Path), _ => Find(look));
 
     private ModKey? Find(NpcLook look)
     {
         var shapes = ReadShapes(look);
         if (shapes == null) return (ModKey?)null;
-        var contexts = _cache.ResolveAllContexts<INpc, INpcGetter>(look.Npc).ToList();
+        var contexts = _cache.ResolveAllContexts<INpc, INpcGetter>(look.FaceNpc).ToList();
         if (contexts.Count == 0) return null;
         var best = FaceMeshParts.Best(contexts, c => c.Record, shapes, _cache);
         if (best == null) return null;
@@ -51,7 +51,7 @@ public sealed class FacePlugins
     {
         if (look.Faces.NifLoosePath is { } loose) return FaceMeshParts.ShapeNames(loose);
         if (look.Faces.NifArchive is not { } archive) return null;
-        var entry = ArchiveHelper.Find(archive, FaceGenPaths.NifPath(look.Npc));
+        var entry = ArchiveHelper.Find(archive, FaceGenPaths.NifPath(look.FaceNpc));
         if (entry == null) return null;
         var temp = Path.Combine(Path.GetTempPath(), "NAM faces", Guid.NewGuid().ToString("N") + ".nif");
         try

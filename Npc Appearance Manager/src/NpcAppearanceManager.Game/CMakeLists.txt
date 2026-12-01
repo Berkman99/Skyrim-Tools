@@ -33,6 +33,8 @@ add_library(${PROJECT_NAME} SHARED
     src/Files/Archive.h
     src/Files/Redirect.cpp
     src/Files/Redirect.h
+    src/Log/Trail.cpp
+    src/Log/Trail.h
     src/Picks/Forms.cpp
     src/Picks/Forms.h
     src/Picks/Looks.cpp

@@ -18,9 +18,10 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {
             NamLog.Write("Crash: " + args.ExceptionObject);
+            NamLog.WriteRepeats();
             NamLog.Flush();
         };
-        TaskScheduler.UnobservedTaskException += (_, args) => NamLog.Write("Error in background work: " + args.Exception);
+        TaskScheduler.UnobservedTaskException += (_, args) => NamLog.Repeated("Error in background work", "Error in background work: " + args.Exception);
         var window = new MainWindow(new MainViewModel(e.Args));
         MainWindow = window;
         window.Show();
@@ -28,6 +29,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        NamLog.WriteRepeats();
+        NamLog.Write("NAM closed.");
         NamLog.Flush();
         base.OnExit(e);
     }
