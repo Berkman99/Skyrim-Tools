@@ -205,7 +205,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (Mo2Detector.Detect(_args) != null) return ModManager.Mo2;
         if (Mo2Detector.LaunchedFromVortex()) return ModManager.Vortex;
-        if (!string.IsNullOrWhiteSpace(Settings.Mo2IniPath) && File.Exists(Settings.Mo2IniPath)) return ModManager.Mo2;
+        if (Mo2Instance.FindIni(Settings.Mo2IniPath) != null) return ModManager.Mo2;
         return Vortex.IsInstalledForSkyrim ? ModManager.Vortex : ModManager.None;
     }
 
@@ -368,9 +368,9 @@ public partial class MainViewModel : ObservableObject
                     _askedProfile = detected.HowFound == "Command-line argument" ? detected.Profile : null;
                     Use(ReadMo2(detected.Instance, _askedProfile, detected.HowFound, Settings.FixedProfiles.GetValueOrDefault(FixedKey(detected.Instance)), Settings.GameFolder));
                 }
-                else if (!string.IsNullOrWhiteSpace(Settings.Mo2IniPath) && File.Exists(Settings.Mo2IniPath))
+                else if (Mo2Instance.FindIni(Settings.Mo2IniPath) is { } ini)
                 {
-                    var instance = Mo2Instance.Load(Settings.Mo2IniPath);
+                    var instance = Mo2Instance.Load(ini);
                     _askedProfile = null;
                     Use(ReadMo2(instance, null, "Saved Mod Organizer 2 instance", Settings.FixedProfiles.GetValueOrDefault(FixedKey(instance)), Settings.GameFolder));
                 }

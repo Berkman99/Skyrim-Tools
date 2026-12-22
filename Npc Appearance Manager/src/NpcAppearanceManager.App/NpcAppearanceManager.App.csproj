@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>NpcAppearanceManager.App</RootNamespace>
     <AssemblyName>NPC Appearance Manager</AssemblyName>
-    <Version>1.6.4</Version>
+    <Version>1.6.14</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>NPC Appearance Manager</Product>
     <Company>NPC Appearance Manager</Company>

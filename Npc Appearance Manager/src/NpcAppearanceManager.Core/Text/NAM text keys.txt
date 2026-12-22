@@ -67,7 +67,7 @@ Hover text of that tick box => Pick faces / Hide NPCs that a disabled mod… (to
 Hover text of the face source list => Pick faces / Only show NPCs with a face… (tooltip)
 Hover text of the gender list => Pick faces / Only show NPCs of this gender (tooltip)
 Hover text of the race list => Pick faces / Only show NPCs of this race… (tooltip)
-Tick box: NPCs with one face => Pick faces / Show NPCs with only one face
+Tick box: NPCs with one face => Pick faces / Hide NPCs with single face
 Tick box: generic NPCs => Pick faces / Show generic NPCs
 Hover text of the generic NPCs tick box => Pick faces / Off: only named characters. On: also… (tooltip)
 Tick box: only picked NPCs => Pick faces / Show picks only
@@ -140,6 +140,7 @@ Used by more NPCs => Pick faces / In use, count
 Hover text: picked => Pick faces / In use: picked for
 Hover text: copied => Pick faces / In use: copied onto
 Hover text: teal mod => Pick faces / In use: used for
+Hover text: white => Copy faces / In use: has it in game
 
 [PICK FACES · Right-click a face]
 Add to favorites => Pick faces / Add to favorites
@@ -180,7 +181,7 @@ Hover text of that tick box => Copy faces / Hide NPCs that a disabled mod… (to
 Hover text of the face source list => Copy faces / Only show NPCs with a face… (tooltip)
 Hover text of the gender list => Copy faces / Only show NPCs of this gender (tooltip)
 Hover text of the race list => Copy faces / Only show NPCs of this race… (tooltip)
-Tick box: NPCs with one face => Copy faces / Show NPCs with only one face
+Tick box: NPCs with one face => Copy faces / Hide NPCs with single face
 Tick box: generic NPCs => Copy faces / Show generic NPCs
 Hover text of the generic NPCs tick box => Copy faces / Off: only named characters. On: also… (tooltip)
 Tick box: only picked NPCs => Copy faces / Show picks only
@@ -196,13 +197,15 @@ Hover text of that tick box => Copy faces / Hide NPCs that a disabled mod… (to
 Hover text of the face source list => Copy faces / Only show NPCs with a face… (tooltip) 2
 Hover text of the gender list => Copy faces / Only show NPCs of this gender (tooltip) 2
 Hover text of the race list => Copy faces / Only show NPCs of this race… (tooltip) 2
-Tick box: NPCs with one face => Copy faces / Show NPCs with only one face 2
+Tick box: NPCs with one face => Copy faces / Hide NPCs with single face 2
 Tick box: generic NPCs => Copy faces / Show generic NPCs 2
 Hover text of the generic NPCs tick box => Copy faces / Off: only named characters. On: also… (tooltip) 2
 Tick box: only picked NPCs => Copy faces / Show picks only 2
 Hover text of the only picked NPCs tick box => Copy faces / Only list NPCs whose face you… (tooltip) 2
 Tick box: hide picked NPCs => Copy faces / Hide picked 2
 Hover text of the hide picked NPCs tick box => Copy faces / Hide NPCs that have an amber… (tooltip) 2
+Tick box: hide used NPCs => Copy faces / Hide used
+Hover text of the hide used NPCs tick box => Copy faces / Hide used (tooltip)
 
 [COPY FACES · Mugshot size]
 Slider => Copy faces / Size | gray
@@ -321,6 +324,7 @@ Without a mod manager => Settings / Setup without a mod manager | gray
 
 [SETTINGS · Problems with your setup]
 MO2 not found => Settings / No MO2 instance | gray
+MO2 instance box has something else in it => Settings / Not an MO2 instance | yellow
 MO2 doesn't know the Skyrim folder => Settings / No Skyrim folder from MO2 | gray
 MO2 without profiles => Settings / MO2 has no profiles | gray
 MO2 profile missing => Settings / MO2 profile folder missing | gray

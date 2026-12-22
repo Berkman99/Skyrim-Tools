@@ -37,10 +37,11 @@ public partial class FaceCopyViewModel : ObservableObject
 
     [ObservableProperty] private string _sourceSearch;
     [ObservableProperty] private string _sourceModFilter;
-    [ObservableProperty] private bool _sourceShowSingleLook;
+    [ObservableProperty] private bool _sourceHideSingleLook;
     [ObservableProperty] private bool _sourceShowGenericNpcs;
     [ObservableProperty] private bool _sourceHideDisabled;
     [ObservableProperty] private bool _sourceHidePicked;
+    [ObservableProperty] private bool _sourceHideUsed;
     [ObservableProperty] private bool _sourceShowPicksOnly;
     [ObservableProperty] private string _sourceGenderFilter;
     [ObservableProperty] private string _sourceRaceFilter;
@@ -56,11 +57,12 @@ public partial class FaceCopyViewModel : ObservableObject
         Chooser = chooser;
         var s = main.Settings;
         _sourceSearch = s.CopySearch;
-        _sourceShowSingleLook = s.CopyShowSingleLookNpcs;
+        _sourceHideSingleLook = s.CopyHideSingleLookNpcs;
         _sourceShowGenericNpcs = s.CopyShowGenericNpcs;
         _sourceHideDisabled = s.CopyHideDisabledNpcs;
         _sourceHidePicked = s.CopyHidePickedNpcs;
-        _sourceShowPicksOnly = s.CopyShowPicksOnly;
+        _sourceHideUsed = s.CopyHideUsedNpcs;
+        _sourceShowPicksOnly = s.CopyShowPicksOnly = s.CopyShowPicksOnly && !_sourceHidePicked; // never both
         _sourceGenderFilter = NpcChooserViewModel.GenderFilterOrAll(s.CopyGenderFilter);
         _sourceRaceFilter = chooser.RaceFilterOrAll(s.CopyRaceFilter);
         chooser.FillModFilters(SourceModFilters, _sourceHideDisabled);
@@ -70,7 +72,7 @@ public partial class FaceCopyViewModel : ObservableObject
         TargetView = chooser.NewView(o => o is NpcRowViewModel r && (r == Target || TargetMatches(r)));
         SourceView = chooser.NewView(o => o is NpcRowViewModel r && (r == Source || SourceMatches(r)));
         chooser.FilterChanged += () => { RedrawTarget(); FillTargetRaces(); };
-        chooser.PicksChanged += () => { if (SourceShowPicksOnly || SourceHidePicked) RefreshSource(); FillTargetRaces(); };
+        chooser.PicksChanged += () => { if (SourceShowPicksOnly || SourceHidePicked || SourceHideUsed) RefreshSource(); FillTargetRaces(); };
         FillTargetRaces();
         FillSourceRaces();
 
@@ -189,7 +191,12 @@ public partial class FaceCopyViewModel : ObservableObject
         if (Source == null || _targets.Count > 1 || _sourceCount > 1) return;
         _tileLoading = new CancellationTokenSource();
         var chosen = Target?.Copy is { } copy && copy.From == Source ? copy.Face : null;
-        foreach (var tile in Chooser.MakeTiles(Source, chosen, CopyFace)) Tiles.Add(tile);
+        foreach (var tile in Chooser.MakeTiles(Source, chosen, CopyFace))
+        {
+            // White, as in Pick faces: the face NPC 2 has in game. NPC 1's copied face is amber instead.
+            if (Chooser.IsOwnFaceInGame(Source, tile)) tile.Border = TileBorder.GameShown;
+            Tiles.Add(tile);
+        }
         Chooser.LoadTiles(Tiles.ToList(), _tileLoading.Token);
     }
 
@@ -279,16 +286,17 @@ public partial class FaceCopyViewModel : ObservableObject
         _main.SaveSettings();
     }
 
-    partial void OnSourceShowSingleLookChanged(bool value)
+    partial void OnSourceHideSingleLookChanged(bool value)
     {
         RefreshSource();
-        _main.Settings.CopyShowSingleLookNpcs = value;
+        _main.Settings.CopyHideSingleLookNpcs = value;
         _main.SaveSettings();
     }
 
     partial void OnSourceShowPicksOnlyChanged(bool value)
     {
-        RefreshSource();
+        if (value && SourceHidePicked) SourceHidePicked = false; // opposites: ticking one unticks the other (and redraws)
+        else RefreshSource();
         _main.Settings.CopyShowPicksOnly = value;
         _main.SaveSettings();
     }
@@ -330,8 +338,16 @@ public partial class FaceCopyViewModel : ObservableObject
 
     partial void OnSourceHidePickedChanged(bool value)
     {
-        RefreshSource();
+        if (value && SourceShowPicksOnly) SourceShowPicksOnly = false;
+        else RefreshSource();
         _main.Settings.CopyHidePickedNpcs = value;
+        _main.SaveSettings();
+    }
+
+    partial void OnSourceHideUsedChanged(bool value)
+    {
+        RefreshSource();
+        _main.Settings.CopyHideUsedNpcs = value;
         _main.SaveSettings();
     }
 
@@ -359,17 +375,17 @@ public partial class FaceCopyViewModel : ObservableObject
     }
 
     private void FillSourceRaces() => Chooser.FillRaces(SourceRaceFilters,
-        r => r == Source || NpcChooserViewModel.Matches(r, SourceSearch, SourceModFilter, SourceShowSingleLook, SourceHideDisabled,
-            SourceShowPicksOnly, SourceHidePicked, withCopies: true, gender: SourceGenderFilter, showGeneric: SourceShowGenericNpcs, withSources: true), SourceRaceFilter);
+        r => r == Source || NpcChooserViewModel.Matches(r, SourceSearch, SourceModFilter, SourceHideSingleLook, SourceHideDisabled,
+            SourceShowPicksOnly, SourceHidePicked, withCopies: true, gender: SourceGenderFilter, showGeneric: SourceShowGenericNpcs, withSources: true, hideUsed: SourceHideUsed), SourceRaceFilter);
 
-    private bool SourceMatches(NpcRowViewModel r) => NpcChooserViewModel.Matches(r, SourceSearch, SourceModFilter, SourceShowSingleLook, SourceHideDisabled,
-        SourceShowPicksOnly, SourceHidePicked, withCopies: true, gender: SourceGenderFilter, race: SourceRaceFilter, showGeneric: SourceShowGenericNpcs, withSources: true);
+    private bool SourceMatches(NpcRowViewModel r) => NpcChooserViewModel.Matches(r, SourceSearch, SourceModFilter, SourceHideSingleLook, SourceHideDisabled,
+        SourceShowPicksOnly, SourceHidePicked, withCopies: true, gender: SourceGenderFilter, race: SourceRaceFilter, showGeneric: SourceShowGenericNpcs, withSources: true, hideUsed: SourceHideUsed);
 
-    private bool TargetMatches(NpcRowViewModel r) => NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.ShowSingleLook, Chooser.HideDisabled,
+    private bool TargetMatches(NpcRowViewModel r) => NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.HideSingleLook, Chooser.HideDisabled,
         Chooser.ShowPicksOnly, Chooser.HidePicked, withCopies: true, gender: Chooser.GenderFilter, race: Chooser.RaceFilter, showGeneric: Chooser.ShowGenericNpcs);
 
     private void FillTargetRaces() => Chooser.FillRaces(TargetRaceFilters,
-        r => r == Target || NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.ShowSingleLook, Chooser.HideDisabled,
+        r => r == Target || NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.HideSingleLook, Chooser.HideDisabled,
             Chooser.ShowPicksOnly, Chooser.HidePicked, withCopies: true, gender: Chooser.GenderFilter, showGeneric: Chooser.ShowGenericNpcs), Chooser.RaceFilter);
 
     private void UpdateSummary()

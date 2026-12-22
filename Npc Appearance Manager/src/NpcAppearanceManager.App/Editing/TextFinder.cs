@@ -70,7 +70,7 @@ internal static class TextFinder
     // Kept by NAM as they were put together (progress, status lines): only their words say which text they are.
     private static readonly HashSet<string> Kept =
     [
-        "Status", "SetupDescription", "VortexWarning", "BusyMessage", "ProgressText", "SavedMessage", "UpdatingText", "PictureStatus", "PictureStatusHover", "RendererProblem", "PictureProgress",
+        "Status", "SetupDescription", "VortexWarning", "Mo2Problem", "BusyMessage", "ProgressText", "SavedMessage", "UpdatingText", "PictureStatus", "PictureStatusHover", "RendererProblem", "PictureProgress",
         "FaceFinderNotice", "FaceFinderStatus", "FaceFinderPicturesStatus", "InUseText", "Summary", "DisplayName",
     ];
 

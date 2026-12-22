@@ -32,7 +32,7 @@
                               views:NoArrowKeys.Enabled="True" />
                     <views:SearchDropdown Grid.Column="2" ItemsSource="{Binding RaceFilters}" SelectedItem="{Binding RaceFilter}" ToolTip="{t:T 'Pick faces / Only show NPCs of this race… (tooltip)'}" />
                 </Grid>
-                <CheckBox Content="{t:T 'Pick faces / Show NPCs with only one face'}" IsChecked="{Binding ShowSingleLook}" Margin="0,6,0,0" />
+                <CheckBox Content="{t:T 'Pick faces / Hide NPCs with single face'}" IsChecked="{Binding HideSingleLook}" Margin="0,6,0,0" />
                 <CheckBox Content="{t:T 'Pick faces / Show generic NPCs'}" IsChecked="{Binding ShowGenericNpcs}" Margin="0,6,0,0"
                           ToolTip="{t:T 'Pick faces / Off: only named characters. On: also… (tooltip)'}" />
                 <CheckBox Content="{t:T 'Pick faces / Show picks only'}" IsChecked="{Binding ShowPicksOnly}" Margin="0,6,0,0" ToolTip="{t:T 'Pick faces / Only list NPCs whose face you… (tooltip)'}" />
@@ -152,7 +152,7 @@
                                                   Visibility="{Binding CanUseForAll, Converter={StaticResource BoolToVisibility}}" />
                                         <MenuItem Header="{t:T 'Pick faces / Link a mugshot folder to this…'}" Command="{Binding LinkMugshotFolderCommand}" />
                                         <MenuItem Header="{t:T 'Pick faces / Open the mod s page'}" Command="{Binding OpenModPageCommand}"
-                                                  Visibility="{Binding IsOnline, Converter={StaticResource BoolToVisibility}}" />
+                                                  Visibility="{Binding HasModPage, Converter={StaticResource BoolToVisibility}}" />
                                     </ContextMenu>
                                 </Border.ContextMenu>
                                 <StackPanel>

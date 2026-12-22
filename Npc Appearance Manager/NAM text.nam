@@ -6,13 +6,13 @@
 NPC Appearance Manager
 
 # Page button 1
-1  Pick mods
+1  Pick Mods
 
 # Page button 2
-2  Pick faces
+2  Pick Faces
 
 # Page button 3
-3  Copy faces
+3  Copy Faces
 
 # Page button 4
 4  Summary
@@ -179,19 +179,19 @@ Only show NPCs of this gender
 Only show NPCs of this race (type to search)
 
 # Tick box: NPCs with one face
-Show NPCs with only one face
+Hide single face NPCs
 
 # Tick box: generic NPCs
 Show generic NPCs
 
 # Hover text of the generic NPCs tick box
-Off: only named characters. On: also bandits, guards and other generic NPCs. An NPC you picked a face for always shows.
+Off: only named characters. On: also bandits, guards and other generic NPCs.
 
 # Tick box: only picked NPCs
-Show picks only
+Show only picked
 
 # Hover text of the only picked NPCs tick box
-Only list NPCs whose face you picked
+Only list NPCs that have an amber or teal face
 
 # Tick box: hide picked NPCs
 Hide picked
@@ -370,6 +370,9 @@ Copied onto {npc}
 # Hover text: teal mod
 Used for {npc} (Use this mod for all its NPCs)
 
+# Hover text: white
+{npc} has this face in game
+
 
 [Right-click a face]
 
@@ -477,19 +480,19 @@ Only show NPCs of this gender
 Only show NPCs of this race (type to search)
 
 # Tick box: NPCs with one face
-Show NPCs with only one face
+Hide single face NPCs
 
 # Tick box: generic NPCs
 Show generic NPCs
 
 # Hover text of the generic NPCs tick box
-Off: only named characters. On: also bandits, guards and other generic NPCs. An NPC with a pick or copied face always shows.
+Off: only named characters. On: also bandits, guards and other generic NPCs.
 
 # Tick box: only picked NPCs
-Show picks only
+Show only picked
 
 # Hover text of the only picked NPCs tick box
-Only list NPCs whose face you picked
+Only list NPCs that have an amber or teal face
 
 # Tick box: hide picked NPCs
 Hide picked
@@ -522,25 +525,31 @@ Only show NPCs of this gender
 Only show NPCs of this race (type to search)
 
 # Tick box: NPCs with one face
-Show NPCs with only one face
+Hide single face NPCs
 
 # Tick box: generic NPCs
 Show generic NPCs
 
 # Hover text of the generic NPCs tick box
-Off: only named characters. On: also bandits, guards and other generic NPCs. An NPC with a pick or copied face always shows.
+Off: only named characters. On: also bandits, guards and other generic NPCs.
 
 # Tick box: only picked NPCs
-Show picks only
+Show only picked
 
 # Hover text of the only picked NPCs tick box
-Only list NPCs whose face you picked
+Only list NPCs that have an amber or teal face
 
 # Tick box: hide picked NPCs
 Hide picked
 
 # Hover text of the hide picked NPCs tick box
 Hide NPCs that have an amber or teal face
+
+# Tick box: hide used NPCs
+Hide used
+
+# Hover text of the hide used NPCs tick box
+Hide NPCs whose faces are all in use, counting the face they have in game
 
 
 [Mugshot size]
@@ -594,7 +603,7 @@ Next
 [Pop-ups]
 
 # After clicking Reset all picks
-Are you sure? This takes off every copied face ({count} NPCs). Your picks in step 2 and your names stay.
+Are you sure? This takes off every copied face ({count} NPCs). Your picks in Pick Faces and your names stay.
 
 
 ==================== SUMMARY ====================
@@ -859,6 +868,9 @@ Cancel
 
 # MO2 not found
 <gray>Open this program from Mod Organizer 2, or set your MO2 instance below.</gray>
+
+# MO2 instance box has something else in it
+<yellow>No ModOrganizer.ini found here. Pick the one in your Mod Organizer 2 folder.</yellow>
 
 # MO2 doesn't know the Skyrim folder
 <gray>Could not find the Skyrim Special Edition folder from Mod Organizer 2.</gray>
@@ -1126,7 +1138,7 @@ Use own skin
 <gray>NPCs get the same face and body skin as your character instead of the one their mod comes with. Face mods your skin doesn't fit (e.g. COtR NPCs) or mods that already use it, aren't listed.</gray>
 
 # List when empty
-<gray>No mods to choose yet: they will show up here after pick them.</gray>
+<gray>No mods to choose yet: they will show up here after you pick them.</gray>
 
 # Explanation under the list
 
