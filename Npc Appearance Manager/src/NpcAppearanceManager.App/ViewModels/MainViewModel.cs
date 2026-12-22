@@ -113,8 +113,8 @@ public partial class MainViewModel : ObservableObject
         _isFavoritesOpen = Settings.FavoritesOpen;
     }
 
-    /// <summary>Your picks: the same whichever profile or mod manager NAM was opened with.</summary>
-    public ProfileSelections Selections => Settings.Shared;
+    /// <summary>Your picks: those of the picks profile the open modlist uses.</summary>
+    public ProfileSelections Selections => Settings.Selected;
 
     /// <summary>
     /// The face mods Settings' "Use own skin" lists, with how many of your NPCs each is for: the mods of the faces you set
@@ -185,7 +185,7 @@ public partial class MainViewModel : ObservableObject
         {
             if (done.IsFaulted) { Core.Logging.NamLog.Write("Use own skin: looking at faces failed: " + done.Exception?.GetBaseException()); return; }
             if (Setup != setup) return; // the setup changed meanwhile: looked at again for the new one
-            foreach (var (face, fit) in done.Result) Selections.OwnSkinChecked[face] = fit;
+            foreach (var (face, fit) in done.Result) known[face] = fit; // of the picks profile it was started for
             Core.Logging.NamLog.Write($"Use own skin: looked at {faces.Count} faces in {clock.Elapsed.TotalSeconds:0.00} s (in the background)");
             SaveSettings();
             SettingsPage.RefreshOwnSkinMods();
@@ -243,6 +243,115 @@ public partial class MainViewModel : ObservableObject
         !string.IsNullOrWhiteSpace(Settings.GameFolder) ? Settings.GameFolder
         : (manager == ModManager.Vortex ? Vortex.FindGameFolder() : null) ?? GameSetup.FindGameFolder() ?? Vortex.FindGameFolder();
 
+    /// <summary>A setup as read, the profile that's active in the mod manager (what "Automatic" is), and Vortex's profiles.</summary>
+    private sealed record SetupRead(GameSetup Setup, string? Active, IReadOnlyList<VortexProfile> Vortex);
+
+    /// <summary>The profile active in the mod manager (its name; null: NAM can't tell).</summary>
+    public string? ActiveProfile { get; private set; }
+
+    /// <summary>Vortex's Skyrim profiles (none with another mod manager).</summary>
+    public IReadOnlyList<VortexProfile> VortexProfiles { get; private set; } = [];
+
+    /// <summary>The profile the command line asked for.</summary>
+    private string? _askedProfile;
+
+    /// <summary>What Settings remembers a chosen profile under: the MO2 it's in, or Vortex.</summary>
+    public string? FixedProfileKey => Setup is not { } setup || setup.IsNoManager ? null : FixedKey(setup.Mo2);
+
+    private static string FixedKey(Mo2Instance? mo2) => mo2 != null ? PicksProfiles.KeyOf(mo2) : "vortex";
+
+    /// <param name="stayOn">The profile you chose in Settings (null: Automatic).</param>
+    private static SetupRead ReadMo2(Mo2Instance instance, string? asked, string howFound, string? stayOn, string? gameFolder)
+    {
+        var active = asked ?? instance.SelectedProfile ?? instance.ListProfiles().FirstOrDefault();
+        if (stayOn != null && !Directory.Exists(instance.ProfileDirectory(stayOn))) stayOn = null; // deleted or renamed in MO2
+        return new(GameSetup.FromMo2(instance, stayOn ?? active, howFound, gameFolder), active, []);
+    }
+
+    private static SetupRead ReadVortex(string gameFolder, string howFound, string? stayOn)
+    {
+        var profiles = Task.Run(Core.Environment.VortexProfiles.Read); // while the deployed files are read
+        var deployment = Vortex.ReadDeployment(gameFolder);
+        var (all, activeId) = profiles.GetAwaiter().GetResult();
+        var active = all.FirstOrDefault(p => p.Id == activeId);
+        return new(GameSetup.FromVortex(gameFolder, howFound, active, all.FirstOrDefault(p => p.Id == stayOn), deployment), active?.Name, all);
+    }
+
+    /// <summary>The setup as it's read from now on: its profile in Settings, and its picks profile.</summary>
+    private void Use(SetupRead read)
+    {
+        Setup = read.Setup;
+        ActiveProfile = read.Active;
+        VortexProfiles = read.Vortex;
+        Settings.Modlist = PicksProfiles.KeyOf(read.Setup);
+        // The profile you chose is gone: back to Automatic.
+        if (FixedProfileKey is { } key && Settings.FixedProfiles.TryGetValue(key, out var chosen)
+            && (read.Setup.Mo2 is { } mo2 ? !Directory.Exists(mo2.ProfileDirectory(chosen)) : read.Vortex.Count > 0 && read.Vortex.All(p => p.Id != chosen)))
+        {
+            Core.Logging.NamLog.Write($"The profile \"{chosen}\" NAM stayed on is gone: back to Automatic.");
+            Settings.FixedProfiles.Remove(key);
+            SaveSettings();
+        }
+    }
+
+    /// <summary>
+    /// Settings, "Picks profile": this modlist uses that one from now on (null: "Default"). Nothing is read again: every page
+    /// is filled from its picks.
+    /// </summary>
+    public async Task UsePicksProfileAsync(string? id)
+    {
+        // A Save, or mods being read again, first finish with the picks they started with.
+        while (Build?.IsSaving == true || _updating || BusyMessage != null) await Task.Delay(50);
+        if (Settings.Modlist is not { } modlist || Settings.PicksProfileInUse?.Id == id) return;
+        Chooser?.StopPictures();
+        Chooser?.SaveChoices();
+        if (id == null) Settings.PicksProfileOf.Remove(modlist);
+        else Settings.PicksProfileOf[modlist] = id;
+        PicksProfileChanged();
+    }
+
+    /// <summary>Settings, "Delete": the picks profile in use and all it has goes. Every modlist that used it is on "Default" again.</summary>
+    public async Task DeletePicksProfileAsync(PicksProfile profile)
+    {
+        while (Build?.IsSaving == true || _updating || BusyMessage != null) await Task.Delay(50);
+        Chooser?.StopPictures();
+        Settings.PicksProfiles.Remove(profile);
+        foreach (var modlist in Settings.PicksProfileOf.Where(p => p.Value == profile.Id).Select(p => p.Key).ToList()) Settings.PicksProfileOf.Remove(modlist);
+        PicksProfileChanged();
+        var folder = PicksProfiles.FolderOf(profile.Id);
+        try { if (Directory.Exists(folder)) await Task.Run(() => Directory.Delete(folder, recursive: true)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex, "deleting a picks profile's saved list"); }
+    }
+
+    private void PicksProfileChanged()
+    {
+        SaveSettings();
+        PicksProfiles.WriteMap(Settings);
+        Core.Logging.NamLog.Write($"Picks profile: {Settings.PicksProfileInUse?.Name ?? "Default"}.");
+        if (Index != null)
+        {
+            var updating = Build?.IsUpdating == true;
+            MakePages(Index, null);
+            Build!.IsUpdating = updating;
+        }
+        ShowPage(CurrentStep);
+    }
+
+    /// <summary>Every page, from the NPCs that were read and the picks profile in use.</summary>
+    private void MakePages(NpcIndex index, Action<string>? lap)
+    {
+        Chooser = new NpcChooserViewModel(this, index);
+        lap?.Invoke("Pick faces");
+        ModPicker = new ModPickerViewModel(this, Chooser);
+        lap?.Invoke("Pick mods");
+        CopyFaces = new FaceCopyViewModel(this, Chooser);
+        lap?.Invoke("Copy faces");
+        Favorites = new FavoritesViewModel(this, Chooser);
+        lap?.Invoke("Favorites");
+        Build = new BuildViewModel(this);
+        lap?.Invoke("Summary");
+    }
+
     /// <summary>Finds the setup of the mod manager in use without asking (MO2: the one that opened NAM, else the saved one).</summary>
     public bool TryDetectSetup(out string problem)
     {
@@ -255,11 +364,15 @@ public partial class MainViewModel : ObservableObject
             {
                 var detected = Mo2Detector.Detect(_args);
                 if (detected != null)
-                    Setup = GameSetup.FromMo2(detected.Instance, detected.Profile, detected.HowFound, Settings.GameFolder);
+                {
+                    _askedProfile = detected.HowFound == "Command-line argument" ? detected.Profile : null;
+                    Use(ReadMo2(detected.Instance, _askedProfile, detected.HowFound, Settings.FixedProfiles.GetValueOrDefault(FixedKey(detected.Instance)), Settings.GameFolder));
+                }
                 else if (!string.IsNullOrWhiteSpace(Settings.Mo2IniPath) && File.Exists(Settings.Mo2IniPath))
                 {
                     var instance = Mo2Instance.Load(Settings.Mo2IniPath);
-                    Setup = GameSetup.FromMo2(instance, Settings.Mo2Profile ?? instance.SelectedProfile, "Saved Mod Organizer 2 instance", Settings.GameFolder);
+                    _askedProfile = null;
+                    Use(ReadMo2(instance, null, "Saved Mod Organizer 2 instance", Settings.FixedProfiles.GetValueOrDefault(FixedKey(instance)), Settings.GameFolder));
                 }
                 else return Fail(out problem, () => NamText.Get("Settings / No MO2 instance"));
             }
@@ -279,19 +392,20 @@ public partial class MainViewModel : ObservableObject
                     LiveText.Set(this, "VortexWarning", () => VortexWarning = NamText.Get("Settings / Vortex not deployed, what to do"));
                     return Fail(out problem, () => NamText.Get("Settings / Vortex not deployed"));
                 }
-                Setup = manager == ModManager.Vortex
-                    ? GameSetup.FromVortex(game, Mo2Detector.LaunchedFromVortex() ? "Launched from Vortex" : "Vortex")
-                    : GameSetup.FromGameFolder(game, "No mod manager");
+                Use(manager == ModManager.Vortex
+                    ? ReadVortex(game, Mo2Detector.LaunchedFromVortex() ? "Launched from Vortex" : "Vortex", Settings.FixedProfiles.GetValueOrDefault(FixedKey(null)))
+                    : new(GameSetup.FromGameFolder(game, "No mod manager"), null, []));
             }
         }
         catch (Exception ex) { Core.Logging.NamLog.Failed(ex);
             return Fail(out problem, () => NamText.Get("Settings / Setup unreadable", ("error", ex.Message)));
         }
 
-        LiveText.Set(this, "SetupDescription", () => SetupDescription = Describe(Setup));
+        LiveText.Set(this, "SetupDescription", () => SetupDescription = Describe(Setup!));
+        PicksProfiles.WriteMap(Settings);
         Core.Logging.NamLog.UseFolder(StorageLocation.Current);
         Core.Logging.NamLog.Write("Setup: " + SetupDescription);
-        var skyrimEsm = Setup.ResolvePluginPath("Skyrim.esm");
+        var skyrimEsm = Setup!.ResolvePluginPath("Skyrim.esm");
         Core.Logging.NamLog.Write($"Skyrim folder: {Setup.GameFolder} · Skyrim.esm: {skyrimEsm ?? "NOT FOUND"} · {Setup.LoadOrder.Count:N0} plugins in the load order");
         Core.Logging.SetupLog.Settings(Settings);
         Core.Logging.SetupLog.ModList(Setup);
@@ -325,6 +439,9 @@ public partial class MainViewModel : ObservableObject
         _setupProblem = message;
         problem = message();
         Setup = null;
+        Settings.Modlist = null;
+        ActiveProfile = null;
+        VortexProfiles = [];
         ResetPlugins();
         return false;
     }
@@ -445,16 +562,7 @@ public partial class MainViewModel : ObservableObject
         Chooser?.StopPictures();
         var plugins = Plugins;
         FacePlugins = Task.Run(() => new FacePlugins(setup, plugins));
-        Chooser = new NpcChooserViewModel(this, Index);
-        Lap("Pick faces");
-        ModPicker = new ModPickerViewModel(this, Chooser);
-        Lap("Pick mods");
-        CopyFaces = new FaceCopyViewModel(this, Chooser);
-        Lap("Copy faces");
-        Favorites = new FavoritesViewModel(this, Chooser);
-        Lap("Favorites");
-        Build = new BuildViewModel(this);
-        Lap("Summary");
+        MakePages(Index, Lap);
         WatchMods(setup);
         ShowPage(Page.Mods);
         Lap("showing Pick mods");
@@ -654,10 +762,20 @@ public partial class MainViewModel : ObservableObject
     private System.Windows.Threading.DispatcherTimer? _quiet;
     private bool _updating;
 
+    /// <summary>NAM follows the active profile from now on, or no longer (the profile it shows is the same).</summary>
+    public void WatchAgain()
+    {
+        if (Setup == null || _watcher == null) return;
+        var (paths, everything) = _watcher.Take(); // changes not read yet still count
+        WatchMods(Setup);
+        if (paths.Count > 0 || everything) _watcher.Keep(paths, everything);
+    }
+
     private void WatchMods(GameSetup setup)
     {
         _watcher?.Dispose();
-        _watcher = new ModWatcher(setup, [AppSettings.CacheFolder, Settings.EffectiveMugshotsFolder, StorageLocation.Current]);
+        _watcher = new ModWatcher(setup, [AppSettings.CacheFolder, Settings.EffectiveMugshotsFolder, StorageLocation.Current],
+            followsMo2: _askedProfile == null && !Settings.FixedProfiles.ContainsKey(FixedKey(setup.Mo2)));
         _watcher.Changed += () => Application.Current?.Dispatcher.BeginInvoke(ModsChanged);
     }
 
@@ -689,14 +807,17 @@ public partial class MainViewModel : ObservableObject
             PicksWriter.ForgetModFiles();
             var old = Setup;
             var gameFolder = Settings.GameFolder;
-            var (setup, plugins, preScan, index) = await Task.Run(() =>
+            var stayOn = FixedProfileKey is { } key ? Settings.FixedProfiles.GetValueOrDefault(key) : null;
+            var asked = _askedProfile;
+            var (read, plugins, preScan, index) = await Task.Run(() =>
             {
-                var s = old.Mo2 is { } mo2 ? GameSetup.FromMo2(Mo2Instance.Load(mo2.IniPath), old.ProfileName, old.HowFound, gameFolder)
-                    : old.Manager == ModManager.Vortex ? GameSetup.FromVortex(old.GameFolder, old.HowFound)
-                    : GameSetup.FromGameFolder(old.GameFolder, old.HowFound);
+                var r = old.Mo2 is { } mo2 ? ReadMo2(Mo2Instance.Load(mo2.IniPath), asked, old.HowFound, stayOn, gameFolder)
+                    : old.Manager == ModManager.Vortex ? ReadVortex(old.GameFolder, old.HowFound, stayOn)
+                    : new(GameSetup.FromGameFolder(old.GameFolder, old.HowFound), null, []);
+                var s = r.Setup;
                 var p = new PluginCache(s);
                 var pre = ModPreScanner.Scan(s);
-                return (s, p, pre, NpcScanner.Scan(s, pre.Where(m => m.IsAppearanceMod).ToList(), pre, p));
+                return (r, p, pre, NpcScanner.Scan(s, pre.Where(m => m.IsAppearanceMod).ToList(), pre, p));
             });
             // Closing, or Save started meanwhile: what was read isn't used, and it's read again once Save is done.
             if (Build.IsSaving || BusyMessage != null || _closing)
@@ -709,7 +830,9 @@ public partial class MainViewModel : ObservableObject
             Chooser?.SaveChoices();
             var oldPlugins = _plugins;
             var oldFacePlugins = FacePlugins;
-            Setup = setup;
+            var oldPicks = Settings.PicksProfileInUse;
+            Use(read);
+            var setup = read.Setup;
             _plugins = plugins;
             PreScan = preScan;
             Index = index;
@@ -720,6 +843,12 @@ public partial class MainViewModel : ObservableObject
             ModPicker = new ModPickerViewModel(this, Chooser);
             CopyFaces = new FaceCopyViewModel(this, Chooser);
             Favorites = new FavoritesViewModel(this, Chooser);
+            if (Settings.PicksProfileInUse != oldPicks) // another Vortex profile, with picks of its own
+            {
+                Build = new BuildViewModel(this) { IsUpdating = true };
+                Core.Logging.NamLog.Write($"Picks profile: {Settings.PicksProfileInUse?.Name ?? "Default"}.");
+            }
+            if (setup.ProfileName != old.ProfileName) WatchMods(setup);
             // The old plugins are closed once nothing reads them any more.
             _ = oldFacePlugins.ContinueWith(_ => oldPlugins?.Dispose(), TaskScheduler.Default);
             Core.Logging.NamLog.Write($"Your mods changed: read again in {clock.Elapsed.TotalSeconds:0.0} s.");
@@ -777,10 +906,12 @@ public partial class MainViewModel : ObservableObject
         _plugins = null;
         await RunBusyAsync(NamText.Get("Settings · Location of saved files / Starting fresh"), _ => Task.Run(() =>
         {
-            foreach (var file in new[] { AppSettings.FilePath, AppSettings.FilePath + ".tmp", AppSettings.FilePath + ".broken", FaceFinderCatalog.FilePath })
+            foreach (var file in new[] { AppSettings.FilePath, AppSettings.FilePath + ".tmp", AppSettings.FilePath + ".broken", FaceFinderCatalog.FilePath,
+                         Path.Combine(StorageLocation.Current, PicksProfiles.MapName) })
                 try { if (File.Exists(file)) File.Delete(file); } catch (IOException failure) { Core.Logging.NamLog.Failed(failure); } catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
             foreach (var folder in new[]
                      {
+                         Path.Combine(StorageLocation.Current, PicksProfiles.FolderName),
                          Path.Combine(AppSettings.CacheFolder, "Generated pictures"), Path.Combine(AppSettings.CacheFolder, "Extracted"),
                          Path.Combine(AppSettings.AppFolder, "CharacterViewerCache"), // the renderer makes it next to the exe
                      })

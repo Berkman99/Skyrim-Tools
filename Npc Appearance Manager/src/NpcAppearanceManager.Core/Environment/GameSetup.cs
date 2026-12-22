@@ -107,6 +107,9 @@ public sealed class GameSetup
     public Mo2Instance? Mo2 { get; init; }
     public string? ProfileName { get; init; }
     public string? ProfileDirectory { get; init; }
+
+    /// <summary>The Vortex profile this is (its id; null: NAM can't tell, or it isn't Vortex).</summary>
+    public string? VortexProfileId { get; init; }
     public required string HowFound { get; init; }
 
     /// <summary>Every installed mod (enabled and disabled), highest priority first. Empty when not using MO2.</summary>
@@ -236,9 +239,14 @@ public sealed class GameSetup
     /// Vortex: each mod is its own folder in Vortex's mods folder, as with MO2. The ones Vortex deployed are on (that's
     /// the active Vortex profile); which mod wins a file is what Vortex deployed.
     /// </summary>
-    public static GameSetup FromVortex(string gameFolder, string howFound)
+    /// <param name="active">The active profile, when NAM can tell.</param>
+    /// <param name="read">What Vortex deployed, when it's read already.</param>
+    /// <param name="chosen">Another profile to read instead of the active one: its own mods and plugin list.</param>
+    public static GameSetup FromVortex(string gameFolder, string howFound, VortexProfile? active = null, VortexProfile? chosen = null,
+        Vortex.Deployment? read = null)
     {
-        var deployment = Vortex.ReadDeployment(gameFolder)
+        if (chosen?.Id == active?.Id) chosen = null; // what's deployed is that profile
+        var deployment = read ?? Vortex.ReadDeployment(gameFolder)
             ?? throw new InvalidOperationException(NamText.Get("Settings / Vortex not deployed, full"));
         var deployed = deployment.Files.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var folders = Directory.GetDirectories(deployment.StagingPath)
@@ -249,11 +257,12 @@ public sealed class GameSetup
             .Select(f => (Path: f, Folder: System.IO.Path.GetFileName(f), Clean: Vortex.CleanName(System.IO.Path.GetFileName(f)))).ToList();
         var taken = mods.GroupBy(m => m.Clean.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var priorities = VortexPriorities(mods.Select(m => (m.Path, m.Folder)).ToList(), deployment);
+        var isOn = chosen?.ModsOn ?? deployed;
+        var priorities = VortexPriorities(mods.Select(m => (m.Path, m.Folder)).ToList(), deployment, isOn);
 
         var all = mods.Select(m =>
         {
-            bool enabled = deployed.Contains(m.Folder);
+            bool enabled = isOn.Contains(m.Folder);
             var name = taken.Contains(m.Clean.Name) ? m.Folder : m.Clean.Name;
             return new ModFolder
             {
@@ -271,9 +280,12 @@ public sealed class GameSetup
             GameFolder = gameFolder,
             DataFolder = System.IO.Path.Combine(gameFolder, "Data"),
             Manager = ModManager.Vortex,
+            ProfileName = (chosen ?? active)?.Name,
+            VortexProfileId = (chosen ?? active)?.Id,
             HowFound = howFound,
             AllMods = all,
-            LoadOrder = BuildLoadOrder(gameFolder, ProfileFiles.ReadPlugins(GamePluginsFolder)),
+            LoadOrder = BuildLoadOrder(gameFolder, ProfileFiles.ReadPlugins(
+                chosen != null && File.Exists(System.IO.Path.Combine(chosen.Folder, "plugins.txt")) ? chosen.Folder : GamePluginsFolder)),
         };
         // Enabled mods' plugins, then what's in Data (the game's own), then disabled mods' (only read for looks).
         foreach (var mod in all.Where(m => m.IsEnabled))
@@ -290,10 +302,10 @@ public sealed class GameSetup
 
     /// <summary>
     /// A priority for each Vortex mod (higher wins): a mod whose file Vortex deployed over another mod's copy ranks
-    /// above it. Only top-level files and face files are compared, which is all a priority is used for. Deployed mods
-    /// rank above the rest.
+    /// above it. Only top-level files and face files are compared, which is all a priority is used for. The mods that
+    /// are on rank above the rest.
     /// </summary>
-    private static Dictionary<string, int> VortexPriorities(List<(string Path, string Folder)> mods, Vortex.Deployment deployment)
+    private static Dictionary<string, int> VortexPriorities(List<(string Path, string Folder)> mods, Vortex.Deployment deployment, IReadOnlySet<string> isOn)
     {
         var deployed = deployment.Files.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var beats = new List<(string Winner, string Loser)>();
@@ -320,7 +332,7 @@ public sealed class GameSetup
                 if (rank.ContainsKey(winner) && rank[winner] <= rank[loser]) { rank[winner] = rank[loser] + 1; changed = true; }
             if (!changed) break;
         }
-        var ordered = mods.OrderBy(m => deployed.Contains(m.Folder)).ThenBy(m => rank[m.Folder])
+        var ordered = mods.OrderBy(m => isOn.Contains(m.Folder)).ThenBy(m => rank[m.Folder])
             .ThenByDescending(m => m.Folder, StringComparer.OrdinalIgnoreCase).ToList();
         return ordered.Select((m, i) => (m.Folder, i + 1)).ToDictionary(x => x.Folder, x => x.Item2, StringComparer.OrdinalIgnoreCase);
     }

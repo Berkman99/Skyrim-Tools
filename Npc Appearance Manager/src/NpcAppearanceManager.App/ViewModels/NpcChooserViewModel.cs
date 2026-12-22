@@ -231,6 +231,9 @@ public partial class LookTileViewModel : ObservableObject
     [ObservableProperty] private ImageSource? _image;
     [ObservableProperty] private string _pictureStatus = NamText.Get("Pick faces / Mugshot loading");
 
+    /// <summary>Hover text of <see cref="PictureStatus"/>, when there's more to say (null: none).</summary>
+    [ObservableProperty] private string? _pictureStatusHover;
+
     public LookTileViewModel(NpcChooserViewModel owner, string modName, NpcLook? look, FormKey npc, TileKind kind)
     {
         _owner = owner;
@@ -369,7 +372,22 @@ public partial class LookTileViewModel : ObservableObject
 
     private async Task ShowAsync(string? path, CancellationToken ct)
     {
-        if (path == null) { LiveText.Set(this, "PictureStatus", () => PictureStatus = NoPictureText ?? (_owner.RenderingWaits ? NamText.Get("Pick faces / Waiting for FaceFinder") : NamText.Get("Pick faces / No mugshot"))); return; }
+        if (path == null)
+        {
+            var why = OnlineLook == null ? _owner.WhyNotRendered(ModName, Look, Npc) : NotRendered.No;
+            // FaceFinder may still have this face, so nothing is wrong yet.
+            var waits = _owner.RenderingWaits || (why != NotRendered.No && _owner.WaitsForFaceFinder);
+            LiveText.Set(this, "PictureStatus", () => PictureStatus = NoPictureText ?? (waits ? NamText.Get("Pick faces / Waiting for FaceFinder") : why switch
+            {
+                NotRendered.InternalRendererCantStart => NamText.Get("Pick faces / Renderer couldn't start"),
+                NotRendered.PortraitCreatorMissing => NamText.Get("Pick faces / Portrait Creator not found"),
+                NotRendered.ThisFaceFailed => NamText.Get("Pick faces / Face not rendered"),
+                _ => NamText.Get("Pick faces / No mugshot"),
+            }));
+            if (NoPictureText == null && !waits && why == NotRendered.InternalRendererCantStart)
+                LiveText.Set(this, "PictureStatusHover", () => PictureStatusHover = NamText.Get("Pick faces / Renderer couldn't start (tooltip)"));
+            return;
+        }
         var image = await _owner.LoadBitmapAsync(path);
         if (ct.IsCancellationRequested) return;
         Image = image;
@@ -477,8 +495,12 @@ public partial class NpcChooserViewModel : ObservableObject
     [ObservableProperty] private double _pictureSize;
     [ObservableProperty] private string _pictureProgress = "";
 
+    /// <summary>The picks this page was made for: they stay its own while NAM changes to another picks profile.</summary>
+    private readonly ProfileSelections _selections;
+
     public NpcChooserViewModel(MainViewModel main, NpcIndex index)
     {
+        _selections = main.Selections;
         var lap = System.Diagnostics.Stopwatch.StartNew(); var laps = new List<string>();
         void Lap(string what) { laps.Add($"{what} {lap.Elapsed.TotalSeconds:0.00}"); lap.Restart(); }
         _main = main;
@@ -486,7 +508,7 @@ public partial class NpcChooserViewModel : ObservableObject
         LiveText.OnSave(this, "in use", InUseChanged);
         var settings = main.Settings;
         NpcRowViewModel.HideNotInstalled = settings.UseFaceFinder && settings.HideNotInstalled;
-        var saved = main.Selections.Choices;
+        var saved = _selections.Choices;
         foreach (var entry in index.Npcs)
         {
             saved.TryGetValue(entry.FormKey.ToString(), out var c);
@@ -532,7 +554,7 @@ public partial class NpcChooserViewModel : ObservableObject
         if (View is ListCollectionView list)
             list.CustomSort = Comparer<object>.Create((a, b) =>
                 StringComparer.CurrentCultureIgnoreCase.Compare(((NpcRowViewModel)a).DisplayName, ((NpcRowViewModel)b).DisplayName));
-        var last = main.Selections.LastSelectedNpc;
+        var last = _selections.LastSelectedNpc;
         SelectedNpc = View.Cast<NpcRowViewModel>().FirstOrDefault(r => string.Equals(r.Entry.FormKey.ToString(), last, StringComparison.OrdinalIgnoreCase))
                       ?? View.Cast<NpcRowViewModel>().FirstOrDefault();
         Lap("view+select");
@@ -790,7 +812,7 @@ public partial class NpcChooserViewModel : ObservableObject
         ResetPickCommand.NotifyCanExecuteChanged();
         RemoveCopyCommand.NotifyCanExecuteChanged();
         if (value == null) return;
-        _main.Selections.LastSelectedNpc = value.Entry.FormKey.ToString();
+        _selections.LastSelectedNpc = value.Entry.FormKey.ToString();
         _main.SaveSettingsSoon();
     }
 
@@ -811,6 +833,11 @@ public partial class NpcChooserViewModel : ObservableObject
 
     /// <summary>A renderer is on, but FaceFinder's list isn't there yet.</summary>
     public bool RenderingWaits => _main.Mugshots.Generator != null && _main.Settings.Generator != MugshotGeneratorKind.Off && _main.WaitingForCatalog;
+
+    /// <summary>FaceFinder is on, but its list isn't there yet.</summary>
+    public bool WaitsForFaceFinder => _main.WaitingForCatalog;
+
+    public NotRendered WhyNotRendered(string modName, NpcLook? look, FormKey npc) => _main.Mugshots.WhyNotRendered(modName, look, npc);
 
     /// <summary>The picture of a FaceFinder face (from your mugshots folder if you have one, else downloaded).</summary>
     public Task<string?> GetOnlinePicture(OnlineLook online, FormKey npc)
@@ -906,7 +933,7 @@ public partial class NpcChooserViewModel : ObservableObject
         var findInstalled = FaceFinderCatalog.InstalledModFinder(installed);
         var installedById = catalog.Mods.ToDictionary(m => m.Id, findInstalled);
         // No manager: FaceFinder mods you said you copied into Data ("I've installed it" on Summary).
-        var byHand = _main.Selections.InstalledByHand.ToHashSet();
+        var byHand = _selections.InstalledByHand.ToHashSet();
         // A version of it that has a face for the NPC counts as installed too (see FaceFinderCatalog.IsVersionOf).
         List<OnlineLook> OnlineFor(IEnumerable<FaceFinderFace> faces, IReadOnlyList<NpcLook> looks) => faces
             .Where(f => installedById.TryGetValue(f.ModId, out var folder) && folder == null && !byHand.Contains(f.ModId) && !FaceFinderCatalog.IsBaseGame(catalog.Mod(f.ModId)!) &&
@@ -924,7 +951,7 @@ public partial class NpcChooserViewModel : ObservableObject
 
         // NPCs only FaceFinder has looks for. Their plugin must be in the game, or the NPC doesn't exist there.
         var loadOrder = setup.LoadOrder.ToDictionary(k => k.FileName.String, StringComparer.OrdinalIgnoreCase);
-        var saved = _main.Selections.Choices;
+        var saved = _selections.Choices;
         foreach (var (key, faces) in catalog.FacesByNpc)
         {
             if (known.Contains(key)) continue;
@@ -1124,7 +1151,7 @@ public partial class NpcChooserViewModel : ObservableObject
         // NAM keeps even where it isn't shown): the values behind it are written.
         string[] wording = ["FaceFiles.HasNif", "FaceFiles.HasDds", "FaceFiles.IsFace", "NpcLook.FaceNpc", "NpcLook.ModName",
             "LookTileViewModel.InUseLabel", "LookTileViewModel.FavoriteMenuText", "LookTileViewModel.ToolTip", "LookTileViewModel.Caption",
-            "LookTileViewModel.PictureStatus", "LookTileViewModel.Npc", "LookTileViewModel.Key", "NpcRowViewModel.CopyBarText",
+            "LookTileViewModel.PictureStatus", "LookTileViewModel.PictureStatusHover", "LookTileViewModel.Npc", "LookTileViewModel.Key", "NpcRowViewModel.CopyBarText",
             "NpcRowViewModel.LookCountText", "NpcRowViewModel.Details", "NpcRowViewModel.ChoiceText", "NpcRowViewModel.DisplayName"];
         var lines = new List<string>
         {
@@ -1144,7 +1171,7 @@ public partial class NpcChooserViewModel : ObservableObject
         foreach (var tile in Tiles.Where(t => t.Look == null || !row.Entry.Looks.Contains(t.Look)))
             lines.Add($"  Tile \"{tile.Caption}\" ({tile.ModName}): " + Tile(tile));
         // What the last Save handed the game part for it (every file and its look), as Save wrote it down.
-        lines.AddRange(Core.Logging.SaveRecord.Of(row.Entry.FormKey.ToString()));
+        lines.AddRange(Core.Logging.SaveRecord.Of(row.Entry.FormKey.ToString(), PicksProfiles.FolderOf(_main.Settings.PicksProfileInUse?.Id)));
         var id = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", lines))))[..10];
         var who = $"{row.Entry.DisplayName} ({row.Entry.FormKey})";
         if (Core.Logging.NamLog.Contains($"(#{id})"))
@@ -1164,7 +1191,7 @@ public partial class NpcChooserViewModel : ObservableObject
     private void UpdateBorders(NpcRowViewModel row)
     {
         var shown = NpcRowViewModel.DefaultChoice(row.Entry);
-        var shownIsDontUse = _main.Selections.DontUseMods.Contains(shown);
+        var shownIsDontUse = _selections.DontUseMods.Contains(shown);
         foreach (var tile in Tiles)
             tile.Border = tile.IsSelected && row.IsPicked ? TileBorder.Picked
                 : tile.IsSelected && row.IsTeal ? TileBorder.UseMod
@@ -1247,7 +1274,7 @@ public partial class NpcChooserViewModel : ObservableObject
     public string? OwnFaceKey(NpcRowViewModel row)
     {
         if (!row.Entry.NotInstalled) return null;
-        _main.Selections.KnownNpcs.TryGetValue(row.Entry.FormKey.ToString(), out var known);
+        _selections.KnownNpcs.TryGetValue(row.Entry.FormKey.ToString(), out var known);
         if (known?.NexusId is { } id)
             return row.Online.FirstOrDefault(o => o.Mod.NexusId == id)?.ChoiceKey ?? $"nexus:{id}:{row.Entry.OriginalName}";
         return row.Online.FirstOrDefault(o => FaceFinderCatalog.Normalize(o.Mod.Name) == FaceFinderCatalog.Normalize(row.Entry.OriginalName))?.ChoiceKey
@@ -1452,7 +1479,7 @@ public partial class NpcChooserViewModel : ObservableObject
 
     /// <summary>A face mod's toggle in Pick mods.</summary>
     public ModToggle ToggleOf(string mod) =>
-        _main.Selections.UseMods.Contains(mod) ? ModToggle.Use : _main.Selections.DontUseMods.Contains(mod) ? ModToggle.DontUse : ModToggle.Off;
+        _selections.UseMods.Contains(mod) ? ModToggle.Use : _selections.DontUseMods.Contains(mod) ? ModToggle.DontUse : ModToggle.Off;
 
     /// <summary>Sets a face mod's toggle. A mod turned teal goes to the bottom of Loadorder's teal mods (it wins).</summary>
     public void SetToggle(string mod, ModToggle state) => SetToggles([mod], state);
@@ -1460,7 +1487,7 @@ public partial class NpcChooserViewModel : ObservableObject
     /// <summary>Sets several face mods' toggles at once (several mods selected in Pick mods).</summary>
     public void SetToggles(IEnumerable<string> mods, ModToggle state)
     {
-        var selections = _main.Selections;
+        var selections = _selections;
         var changed = false;
         foreach (var mod in mods)
         {
@@ -1480,7 +1507,7 @@ public partial class NpcChooserViewModel : ObservableObject
     /// <summary>Loadorder dragged into a new order (the later one wins).</summary>
     public void SetUseOrder(IReadOnlyList<string> order)
     {
-        var selections = _main.Selections;
+        var selections = _selections;
         if (order.SequenceEqual(selections.UseMods)) return;
         selections.UseMods = order.ToList();
         selections.UseOrderKept = UseOrder.Follow(selections.UseOrderKept, selections.UseMods);
@@ -1507,7 +1534,7 @@ public partial class NpcChooserViewModel : ObservableObject
     private void ApplyToggles()
     {
         if (_main.Setup == null) return;
-        var selections = _main.Selections;
+        var selections = _selections;
         var dontUse = selections.DontUseMods.ToHashSet();
         var ranking = new LookRanking(_main.Setup);
         foreach (var row in Rows)
@@ -1526,7 +1553,7 @@ public partial class NpcChooserViewModel : ObservableObject
     /// </summary>
     private void ClearOldModPicks()
     {
-        var selections = _main.Selections;
+        var selections = _selections;
         if (selections.OldModPicksCleared || _main.Setup == null || selections.UseMods.Count + selections.DontUseMods.Count == 0) return;
         var cleared = 0;
         var dontUse = selections.DontUseMods.ToHashSet();
@@ -1548,7 +1575,7 @@ public partial class NpcChooserViewModel : ObservableObject
 
     /// <summary>The face an NPC gets when you don't pick one: from Pick mods' toggles, else what the game shows.</summary>
     private string ToggledChoice(NpcRowViewModel row) => _main.Setup == null ? NpcRowViewModel.DefaultChoice(row.Entry)
-        : ModToggles.Decide(row.Entry, _main.Selections.UseMods, _main.Selections.DontUseMods.ToHashSet(), new LookRanking(_main.Setup)).Choice;
+        : ModToggles.Decide(row.Entry, _selections.UseMods, _selections.DontUseMods.ToHashSet(), new LookRanking(_main.Setup)).Choice;
 
     public void LinkMugshotFolder(string modName)
     {
@@ -1609,7 +1636,7 @@ public partial class NpcChooserViewModel : ObservableObject
     /// <summary>Remembers who the NPCs you set something for are and which mod adds them, for when that mod isn't installed.</summary>
     private void RememberNpcs()
     {
-        var s = _main.Selections;
+        var s = _selections;
         if (_main.Setup is not { } setup) return;
         var byKey = Rows.ToDictionary(r => r.Entry.FormKey.ToString(), StringComparer.OrdinalIgnoreCase);
         Dictionary<string, Core.Environment.ModFolder>? mods = null;
@@ -1633,7 +1660,7 @@ public partial class NpcChooserViewModel : ObservableObject
     /// <summary>The NPCs you set something for in any step: picks, copies (both NPCs), names, favorites.</summary>
     private IEnumerable<string> SetKeys()
     {
-        var s = _main.Selections;
+        var s = _selections;
         return s.Choices.Keys.Concat(s.Copies.Keys).Concat(s.Copies.Values.Select(c => c.From)).Concat(s.Names.Keys)
             .Concat(s.Favorites.Select(f => f.From)).Distinct(StringComparer.OrdinalIgnoreCase);
     }
@@ -1645,7 +1672,7 @@ public partial class NpcChooserViewModel : ObservableObject
     private void AddNotInstalledNpcs(NpcIndex index)
     {
         if (_main.Setup is not { } setup) return;
-        var s = _main.Selections;
+        var s = _selections;
         var listed = index.Npcs.Select(n => n.FormKey.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var plugins = setup.AllMods.SelectMany(m => m.TopLevelFiles).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var key in SetKeys())
@@ -1721,7 +1748,7 @@ public partial class NpcChooserViewModel : ObservableObject
     private void RestoreCopiesAndNames()
     {
         var byKey = Rows.ToDictionary(r => r.Entry.FormKey.ToString(), StringComparer.OrdinalIgnoreCase);
-        var selections = _main.Selections;
+        var selections = _selections;
         foreach (var (key, copy) in selections.Copies.ToList())
         {
             if (!byKey.TryGetValue(key, out var row) || row.Copy != null || !byKey.TryGetValue(copy.From, out var from)) continue;
@@ -1758,7 +1785,7 @@ public partial class NpcChooserViewModel : ObservableObject
         if (OnlineLook.ModIdOf(face) is not { } modId || _main.Catalog is not { } catalog) return null;
         if (from.Online.Any(o => o.Mod.Id == modId) || catalog.Mod(modId) is not { } mod) return null;
         // Copied into Data by hand (no manager): the face in Data now is that mod's.
-        if (_main.Selections.InstalledByHand.Contains(modId)) return from.Entry.DefaultLook?.ModName;
+        if (_selections.InstalledByHand.Contains(modId)) return from.Entry.DefaultLook?.ModName;
         var folder = FaceFinderCatalog.InstalledMod(mod, _main.Setup!.AllMods);
         return (folder == null ? null : from.Entry.Looks.FirstOrDefault(l => l.Source.Mod == folder)?.ModName)
             ?? VersionLook(from.Entry.Looks, mod)?.ModName;
@@ -1836,8 +1863,8 @@ public partial class NpcChooserViewModel : ObservableObject
     {
         row.Copy = copy;
         var key = row.Entry.FormKey.ToString();
-        if (copy is { } c) _main.Selections.Copies[key] = new FaceCopy { From = c.From.Entry.FormKey.ToString(), Face = PickKeys.Save(c.Face, c.From.Entry.Looks) };
-        else _main.Selections.Copies.Remove(key);
+        if (copy is { } c) _selections.Copies[key] = new FaceCopy { From = c.From.Entry.FormKey.ToString(), Face = PickKeys.Save(c.Face, c.From.Entry.Looks) };
+        else _selections.Copies.Remove(key);
         _main.SaveSettings();
         RemoveCopyCommand.NotifyCanExecuteChanged();
         OnPicksChanged();
@@ -1846,8 +1873,8 @@ public partial class NpcChooserViewModel : ObservableObject
     private void SaveName(NpcRowViewModel row)
     {
         var key = row.Entry.FormKey.ToString();
-        if (row.CustomName == null) _main.Selections.Names.Remove(key);
-        else _main.Selections.Names[key] = row.CustomName;
+        if (row.CustomName == null) _selections.Names.Remove(key);
+        else _selections.Names[key] = row.CustomName;
         _main.SaveSettings();
         ResetNamesCommand.NotifyCanExecuteChanged();
         _main.Favorites?.RefreshNames();
@@ -1875,7 +1902,7 @@ public partial class NpcChooserViewModel : ObservableObject
     /// </summary>
     public void SaveChoices()
     {
-        var choices = _main.Selections.Choices;
+        var choices = _selections.Choices;
         foreach (var row in Rows)
         {
             var key = row.Entry.FormKey.ToString();
@@ -1934,7 +1961,7 @@ public partial class NpcChooserViewModel : ObservableObject
             row.PendingOnlinePick = null;
         }
         ApplyToggles();
-        _main.Selections.Choices.Clear();
+        _selections.Choices.Clear();
         SaveChoices();
         ShowTiles(SelectedNpc);
         UpdateSummary();

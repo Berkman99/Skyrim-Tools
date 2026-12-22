@@ -26,9 +26,10 @@ using namespace std::literals;
 namespace NAM
 {
     constexpr auto          kName = "NpcAppearanceManager"sv;
-    constexpr std::uint32_t kVersionMajor = 1;
-    constexpr std::uint32_t kVersionMinor = 0;
-    constexpr std::uint32_t kVersionPatch = 0;
+    // NAM's version, the same as its window's (see CMakeLists.txt).
+    constexpr std::uint32_t kVersionMajor = NAM_VERSION_MAJOR;
+    constexpr std::uint32_t kVersionMinor = NAM_VERSION_MINOR;
+    constexpr std::uint32_t kVersionPatch = NAM_VERSION_PATCH;
 
     /// Where NAM keeps its saved files (the picks list and NAM.log): AppData\Local\Npc Appearance Manager, or the folder
     /// the note file location.txt there points to (Settings, "Location of saved files").

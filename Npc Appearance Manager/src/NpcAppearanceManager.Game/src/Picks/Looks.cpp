@@ -328,12 +328,13 @@ namespace NAM::Looks
             return copy;
         }
 
-        // A copied face's skin made for its own race only has no pieces the game draws on the NPC's race: its pieces for
-        // the face's race fit the NPC's too. Only those: a skin lists pieces for other races and creatures as well (a
-        // child's, a horse's), which stay theirs. A skin with any piece for the NPC's race already is left as it is.
+        // The NPC shows the same skin pieces as the face's owner, whatever either's race: the pieces for the face's race
+        // (a_bodyRaces) and no others. A piece's own list of races says nothing here: a mod may have its body for a race
+        // and leave out the hands and feet (Alva - High Poly Replacer's, for Dark Elves), and a skin lists pieces for
+        // other races and creatures too (a child's, a horse's). PicksWriter.PiecesShown is the same rule, for NAM.log.
         // The NPC gets a skin of NAM's own for it, never the one it was made from: skins and their pieces are shared
         // (the game's own human skin lists the Argonian hands before the human ones, so making those fit Nords would give
-        // every Nord Argonian hands). Made once for each skin and race.
+        // every Nord Argonian hands). Made once for each skin and pair of races.
         void FitBody(RE::TESNPC* a_npc, const std::vector<RE::TESRace*>& a_bodyRaces)
         {
             auto* race = a_npc->race;
@@ -341,16 +342,20 @@ namespace NAM::Looks
             if (!skin || !race || a_bodyRaces.empty()) {
                 return;
             }
-            static std::map<std::pair<RE::TESObjectARMO*, RE::TESRace*>, RE::TESObjectARMO*> fitted;  // main thread only
-            if (const auto it = fitted.find({ skin, race }); it != fitted.end()) {
+            static std::map<std::tuple<RE::TESObjectARMO*, RE::TESRace*, std::vector<RE::TESRace*>>, RE::TESObjectARMO*> fitted;  // main thread only
+            if (const auto it = fitted.find({ skin, race, a_bodyRaces }); it != fitted.end()) {
                 a_npc->skin = it->second;
                 return;
             }
             const auto fits = [](RE::TESObjectARMA* a_piece, RE::TESRace* a_race) {
                 return a_race && (a_piece->race == a_race || std::ranges::find(a_piece->additionalRaces, a_race) != a_piece->additionalRaces.end());
             };
+            const auto onNpc = [&](RE::TESObjectARMA* a_piece) { return fits(a_piece, race) || fits(a_piece, race->armorParentRace); };
+            const auto onFace = [&](RE::TESObjectARMA* a_piece) { return std::ranges::any_of(a_bodyRaces, [&](auto* r) { return fits(a_piece, r); }); };
             const auto& pieces = skin->armorAddons;
-            if (std::ranges::any_of(pieces, [&](auto* p) { return p && (fits(p, race) || fits(p, race->armorParentRace)); })) {
+            // Nothing for the face's race, or the NPC shows the same pieces already: the skin is right as it is.
+            if (std::ranges::none_of(pieces, [&](auto* p) { return p && onFace(p); }) ||
+                std::ranges::all_of(pieces, [&](auto* p) { return !p || onFace(p) == onNpc(p); })) {
                 return;
             }
             auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::TESObjectARMO>();
@@ -362,7 +367,10 @@ namespace NAM::Looks
             own->Copy(skin);
             own->armorAddons.clear();
             for (auto* piece : pieces) {
-                auto* copy = piece && std::ranges::any_of(a_bodyRaces, [&](auto* r) { return fits(piece, r); }) ? CopyOf(piece) : nullptr;
+                if (!piece || !onFace(piece)) {
+                    continue;
+                }
+                auto* copy = onNpc(piece) ? nullptr : CopyOf(piece);
                 if (copy) {
                     g_copiedFrom[copy] = piece;
                     copy->additionalRaces.push_back(race);
@@ -370,7 +378,7 @@ namespace NAM::Looks
                 }
                 own->armorAddons.push_back(copy ? copy : piece);
             }
-            fitted[{ skin, race }] = own;
+            fitted[{ skin, race, a_bodyRaces }] = own;
             g_copiedFrom[own] = skin;
             a_npc->skin = own;
         }

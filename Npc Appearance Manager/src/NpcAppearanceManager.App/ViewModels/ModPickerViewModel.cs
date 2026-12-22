@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows.Data;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using NpcAppearanceManager.Core.Settings;
 using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.App.ViewModels;
@@ -88,8 +89,12 @@ public partial class ModPickerViewModel : ObservableObject
 
     public NpcChooserViewModel Chooser => _chooser;
 
+    /// <summary>The picks this page was made for: they stay its own while NAM changes to another picks profile.</summary>
+    private readonly ProfileSelections _selections;
+
     public ModPickerViewModel(MainViewModel main, NpcChooserViewModel chooser)
     {
+        _selections = main.Selections;
         _main = main;
         _chooser = chooser;
         // Every face mod, on or off in the profile: the NPCs Pick faces lists (an NPC a mod that's off adds included).
@@ -102,7 +107,7 @@ public partial class ModPickerViewModel : ObservableObject
             });
         // A "Use" or "Don't use" mod never drops out of the list: one that isn't installed shows as "Not installed".
         var listed = Mods.Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in main.Selections.UseMods.Concat(main.Selections.DontUseMods).Where(listed.Add))
+        foreach (var name in _selections.UseMods.Concat(_selections.DontUseMods).Where(listed.Add))
             Mods.Add(new ModItem(this, name, 0, false, chooser.ToggleOf(name))
             {
                 IsNotInstalled = main.Setup?.AllMods.Any(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase)) != true,
@@ -111,7 +116,7 @@ public partial class ModPickerViewModel : ObservableObject
         ModsView = new ListCollectionView(Mods) { Filter = Shows };
         FillLoadOrder();
         chooser.TogglesChanged += OnTogglesChanged;
-        _selectedMod = Mods.FirstOrDefault(m => m.Name == main.Selections.LastPickedMod) ?? Mods.FirstOrDefault();
+        _selectedMod = Mods.FirstOrDefault(m => m.Name == _selections.LastPickedMod) ?? Mods.FirstOrDefault();
     }
 
     private static bool Listed(NpcRowViewModel r) => !r.Entry.OnlyToCopy || r.Entry.FromDisabledMod;
@@ -182,7 +187,7 @@ public partial class ModPickerViewModel : ObservableObject
     {
         var byName = Mods.ToDictionary(m => m.Name);
         LoadOrder.Clear();
-        foreach (var name in _main.Selections.UseMods.Concat(_main.Selections.DontUseMods))
+        foreach (var name in _selections.UseMods.Concat(_selections.DontUseMods))
             if (byName.TryGetValue(name, out var mod)) LoadOrder.Add(mod);
     }
 
@@ -191,7 +196,7 @@ public partial class ModPickerViewModel : ObservableObject
         ModsView.Refresh(); // the mod selected before may be hidden now
         ShowTiles();
         if (value == null) return;
-        _main.Selections.LastPickedMod = value.Name;
+        _selections.LastPickedMod = value.Name;
         _main.SaveSettingsSoon();
     }
 

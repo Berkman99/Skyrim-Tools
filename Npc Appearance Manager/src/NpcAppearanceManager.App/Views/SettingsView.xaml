@@ -27,7 +27,7 @@
 
             <t:Words Text="{t:T 'Settings · Setup / Setup'}" Style="{StaticResource Section}"
                        ToolTip="{t:T 'Settings · Setup / Changes here load everything again by… (tooltip)'}" />
-            <Grid IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}">
+            <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="150" />
                     <ColumnDefinition Width="*" />
@@ -39,30 +39,51 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <t:Words Text="{t:T 'Settings · Setup / Mod manager'}" VerticalAlignment="Center" />
-                <ComboBox Grid.Column="1" ItemsSource="{Binding ManagerOptions}" SelectedItem="{Binding Manager}" ItemTemplate="{StaticResource Choice}"
+                <ComboBox Grid.Column="1" ItemsSource="{Binding ManagerOptions}" SelectedItem="{Binding Manager}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" ItemTemplate="{StaticResource Choice}"
                           MaxWidth="300" HorizontalAlignment="Left" MinWidth="200" />
 
                 <!-- Mod Organizer 2 -->
                 <t:Words Grid.Row="1" Text="{t:T 'Settings · Setup / MO2 instance'}" VerticalAlignment="Center" Margin="0,8,0,0"
                            Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
-                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Mo2IniPath, UpdateSourceTrigger=PropertyChanged}" Tag="{t:T 'Settings · Setup / ModOrganizer.ini (hint)'}" Margin="0,8,0,0"
+                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Mo2IniPath, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Tag="{t:T 'Settings · Setup / ModOrganizer.ini (hint)'}" Margin="0,8,0,0"
                          Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
-                <Button Grid.Row="1" Grid.Column="2" Content="{t:T 'Settings · Setup / Browse...'}" Command="{Binding BrowseMo2Command}" Margin="4,8,0,0"
+                <Button Grid.Row="1" Grid.Column="2" Content="{t:T 'Settings · Setup / Browse...'}" Command="{Binding BrowseMo2Command}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Margin="4,8,0,0"
                         Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
 
                 <t:Words Grid.Row="2" Text="{t:T 'Settings · Setup / MO2 profile'}" VerticalAlignment="Center" Margin="0,8,0,0"
                            Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
-                <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Profiles}" SelectedItem="{Binding Mo2Profile}" Margin="0,8,0,0" MaxWidth="300" HorizontalAlignment="Left" MinWidth="200"
-                          Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
+                <t:Words Grid.Row="2" Text="{t:T 'Settings · Setup / Vortex profile'}" VerticalAlignment="Center" Margin="0,8,0,0"
+                           Visibility="{Binding IsVortexSelected, Converter={StaticResource BoolToVisibility}}" />
+                <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Profiles}" SelectedItem="{Binding Profile}" ItemTemplate="{StaticResource Choice}" IsEnabled="{Binding HasSetup}"
+                          Margin="0,8,0,0" MaxWidth="300" HorizontalAlignment="Left" MinWidth="200"
+                          ToolTip="{t:T 'Settings · Setup / Automatic follows the profile… (tooltip)'}"
+                          Visibility="{Binding HasProfiles, Converter={StaticResource BoolToVisibility}}" />
+
+                <!-- Your sets of picks: one for every modlist, or some of their own -->
+                <t:Words Grid.Row="3" Text="{t:T 'Settings · Setup / Picks profile'}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,8,0,0" IsEnabled="{Binding HasSetup}">
+                    <ComboBox ItemsSource="{Binding PicksProfileOptions}" SelectedItem="{Binding PicksProfile}" ItemTemplate="{StaticResource Choice}" MaxWidth="300" MinWidth="200" />
+                    <Button Content="{t:T 'Settings · Setup / New picks profile...'}" Command="{Binding NewPicksProfileCommand}" Margin="4,0,0,0" />
+                    <Button Content="{t:T 'Settings · Setup / Rename picks profile...'}" Command="{Binding RenamePicksProfileCommand}" IsEnabled="{Binding CanEditPicksProfile}" Margin="4,0,0,0" />
+                    <Button Content="{t:T 'Settings · Setup / Delete picks profile'}" Command="{Binding DeletePicksProfileCommand}" IsEnabled="{Binding CanEditPicksProfile}" Margin="4,0,0,0" />
+                </StackPanel>
+                <t:Words Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
+                           Text="{t:T 'Settings · Setup / About picks profiles, MO2'}" Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
+                <t:Words Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
+                           Text="{t:T 'Settings · Setup / About picks profiles, Vortex'}" Visibility="{Binding IsVortexSelected, Converter={StaticResource BoolToVisibility}}" />
+                <t:Words Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
+                           Text="{t:T 'Settings · Setup / About picks profiles'}" Visibility="{Binding HasProfiles, Converter={StaticResource InverseBoolToVisibility}}" />
 
                 <!-- Every setup: for when NAM can't find Skyrim by itself -->
-                <t:Words Grid.Row="3" Text="{t:T 'Settings · Setup / Skyrim game folder'}" VerticalAlignment="Center" Margin="0,8,0,0" />
-                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding GameFolder, UpdateSourceTrigger=PropertyChanged}" Margin="0,8,0,0" Tag="{t:T 'Settings · Setup / The folder with SkyrimSE.exe (empty: NAM… (hint)'}"
+                <t:Words Grid.Row="5" Text="{t:T 'Settings · Setup / Skyrim game folder'}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding GameFolder, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Margin="0,8,0,0" Tag="{t:T 'Settings · Setup / The folder with SkyrimSE.exe (empty: NAM… (hint)'}"
                          ToolTip="{t:T 'Settings · Setup / Only needed when NAM can t… (tooltip)'}" />
-                <Button Grid.Row="3" Grid.Column="2" Content="{t:T 'Settings · Setup / Browse... 2'}" Command="{Binding BrowseGameCommand}" Margin="4,8,0,0" />
-                <t:Words Grid.Row="4" Grid.Column="1" Text="{Binding Main.VortexWarning}" Foreground="{StaticResource WarningBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
+                <Button Grid.Row="5" Grid.Column="2" Content="{t:T 'Settings · Setup / Browse... 2'}" Command="{Binding BrowseGameCommand}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Margin="4,8,0,0" />
+                <t:Words Grid.Row="6" Grid.Column="1" Text="{Binding Main.VortexWarning}" Foreground="{StaticResource WarningBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
                            Visibility="{Binding Main.VortexWarning, Converter={StaticResource NullToCollapsed}}" />
             </Grid>
             <t:Words Text="{t:T 'Settings · Location of saved files / Location of saved files'}" Style="{StaticResource Section}" />
@@ -149,6 +170,7 @@
                         <Button Content="{t:T 'Settings · Mugshots / Regenerate renders'}" Command="{Binding RegeneratePicturesCommand}" Margin="8,0,0,0"
                                 ToolTip="{t:T 'Settings · Mugshots / Deletes the mugshots the selected renderer… (tooltip)'}" />
                     </StackPanel>
+                    <t:Words Text="{Binding RendererProblem}" Foreground="{StaticResource WarningBrush}" Margin="0,8,0,0" TextWrapping="Wrap" />
                     <CheckBox Content="{t:T 'Settings · Mugshots / Render all NPCs'}" IsChecked="{Binding RenderAllNpcs}" Margin="0,8,0,0" HorizontalAlignment="Left"
                               IsEnabled="{Binding RendererOn}"
                               ToolTip="{t:T 'Settings · Mugshots / Off: only the NPC you open… (tooltip)'}" />

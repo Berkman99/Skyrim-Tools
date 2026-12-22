@@ -4,6 +4,7 @@
 #include "Log/Hooks.h"
 
 #include "Log/Record.h"
+#include "Picks/List.h"
 
 #include <charconv>
 #include <spdlog/details/null_mutex.h>
@@ -419,7 +420,7 @@ namespace NAM::Record
     {
         std::thread([] {
             try {
-                std::ifstream             in(SavedFolder() / "Last Save per NPC.txt");
+                std::ifstream             in(Picks::ListFolder() / "Last Save per NPC.txt");
                 std::vector<std::string>* into = nullptr;
                 for (std::string line; std::getline(in, line);) {
                     if (!line.empty() && line.back() == '\r') line.pop_back();

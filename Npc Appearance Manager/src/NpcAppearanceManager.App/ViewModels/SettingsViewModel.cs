@@ -21,7 +21,11 @@ public partial class SettingsViewModel : ObservableObject
     private readonly MainViewModel _main;
 
     [ObservableProperty] private string? _mo2IniPath;
-    [ObservableProperty] private string? _mo2Profile;
+    /// <summary>"MO2 profile" / "Vortex profile": Automatic, or the one NAM stays on.</summary>
+    [ObservableProperty] private ProfileOption? _profile;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEditPicksProfile))]
+    private ProfileOption? _picksProfile;
     [ObservableProperty] private string? _gameFolder;
     /// <summary>Your mugshots folder in use: the default one in NAM's saved files, or the one you picked.</summary>
     public string MugshotsFolder => _main.Settings.EffectiveMugshotsFolder;
@@ -49,7 +53,30 @@ public partial class SettingsViewModel : ObservableObject
     private GeneratorOption _generator;
     [ObservableProperty] private string _status = "";
 
-    public ObservableCollection<string> Profiles { get; } = [];
+    /// <summary>Why the renderer in the list can't run (empty: it runs, or it's off).</summary>
+    [ObservableProperty] private string _rendererProblem = "";
+
+    private void ShowRendererProblem()
+    {
+        var problem = _main.Setup == null ? NotRendered.No : _main.Mugshots.RendererProblem; // without your mods, no renderer was started yet
+        LiveText.Set(this, "RendererProblem", () => RendererProblem = problem switch
+        {
+            NotRendered.InternalRendererCantStart => NamText.Get("Settings · Mugshots / Renderer couldn't start"),
+            NotRendered.PortraitCreatorMissing => NamText.Get("Settings · Mugshots / Portrait Creator not found"),
+            _ => "",
+        });
+    }
+
+    public ObservableCollection<ProfileOption> Profiles { get; } = [];
+
+    /// <summary>"Picks profile": Default, then the ones you made.</summary>
+    public ObservableCollection<ProfileOption> PicksProfileOptions { get; } = [];
+
+    /// <summary>A picks profile is each modlist's, so there has to be one.</summary>
+    public bool HasSetup => _main.Setup != null;
+
+    /// <summary>Default stays as it is.</summary>
+    public bool CanEditPicksProfile => PicksProfile?.Id != null;
 
     public IReadOnlyList<GeneratorOption> GeneratorOptions { get; } =
     [
@@ -73,10 +100,14 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsMo2Selected))]
+    [NotifyPropertyChangedFor(nameof(IsVortexSelected))]
+    [NotifyPropertyChangedFor(nameof(HasProfiles))]
     private ManagerOption _manager;
 
     /// <summary>MO2 shows its instance and profile; Vortex and no manager show the Skyrim game folder.</summary>
     public bool IsMo2Selected => Manager.Kind == ModManager.Mo2;
+    public bool IsVortexSelected => Manager.Kind == ModManager.Vortex;
+    public bool HasProfiles => IsMo2Selected || IsVortexSelected;
 
     /// <summary>Where NAM keeps its settings, mugshot cache and picks list.</summary>
     public string SavedFilesLocation => StorageLocation.Current;
@@ -165,7 +196,71 @@ public partial class SettingsViewModel : ObservableObject
         _main.SaveSettings();
     }
 
-    partial void OnMo2ProfileChanged(string? value) { Persist(); ReloadSoon(); }
+    partial void OnProfileChanged(ProfileOption? value)
+    {
+        if (_refreshing || value == null || _main.FixedProfileKey is not { } key) return;
+        if (value.Id == null) _main.Settings.FixedProfiles.Remove(key);
+        else _main.Settings.FixedProfiles[key] = value.Id;
+        _main.SaveSettings();
+        // The profile NAM shows already: nothing to read again.
+        if (_main.Setup is { } setup && string.Equals(value.Id == null ? _main.ActiveProfile : value.Label, setup.ProfileName, StringComparison.OrdinalIgnoreCase))
+        {
+            _loadedWith = SetupChoice;
+            _main.WatchAgain();
+        }
+        else ReloadSoon();
+    }
+
+    partial void OnPicksProfileChanged(ProfileOption? value)
+    {
+        if (!_refreshing && value != null) _ = _main.UsePicksProfileAsync(value.Id);
+    }
+
+    [RelayCommand]
+    private async Task NewPicksProfileAsync()
+    {
+        var current = PicksProfile?.Label ?? "";
+        var window = new PicksProfileWindow(TakenNames(null), copyOf: current) { Owner = System.Windows.Application.Current.MainWindow };
+        if (window.ShowDialog() != true) return;
+        var picks = _main.Selections;
+        _main.Chooser?.SaveChoices(); // what a copy is made of
+        var profile = new PicksProfile
+        {
+            Id = Guid.NewGuid().ToString("N")[..8],
+            Name = window.PickedName,
+            Picks = window.CopiesCurrent ? PicksProfiles.Copy(picks) : new ProfileSelections { OldModPicksCleared = true },
+        };
+        _main.Settings.PicksProfiles.Add(profile);
+        await _main.UsePicksProfileAsync(profile.Id);
+        Refresh();
+    }
+
+    [RelayCommand]
+    private void RenamePicksProfile()
+    {
+        if (_main.Settings.PicksProfileInUse is not { } profile) return;
+        var window = new PicksProfileWindow(TakenNames(profile), rename: profile.Name) { Owner = System.Windows.Application.Current.MainWindow };
+        if (window.ShowDialog() != true) return;
+        profile.Name = window.PickedName;
+        _main.SaveSettings();
+        PicksProfiles.WriteMap(_main.Settings);
+        Refresh();
+    }
+
+    [RelayCommand]
+    private async Task DeletePicksProfileAsync()
+    {
+        if (_main.Settings.PicksProfileInUse is not { } profile) return;
+        var answer = Views.Message.Show(System.Windows.Application.Current.MainWindow!,
+            NamText.Get("Settings · pop-ups / Delete picks profile", ("name", profile.Name)),
+            AppSettings.AppName, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
+        if (answer != System.Windows.MessageBoxResult.Yes) return;
+        await _main.DeletePicksProfileAsync(profile);
+        Refresh();
+    }
+
+    private List<string> TakenNames(PicksProfile? but) =>
+        [NamText.Get("Settings · Setup / Picks profile: default"), .. _main.Settings.PicksProfiles.Where(p => p != but).Select(p => p.Name)];
     partial void OnGameFolderChanged(string? value) { Persist(); ReloadSoon(); }
 
     partial void OnManagerChanged(ManagerOption value)
@@ -188,7 +283,7 @@ public partial class SettingsViewModel : ObservableObject
         _reloadTimer.Start();
     }
 
-    private string SetupChoice => $"{_main.Manager}|{_main.Settings.Mo2IniPath}|{_main.Settings.Mo2Profile}|{_main.Settings.GameFolder}";
+    private string SetupChoice => $"{_main.Manager}|{_main.Settings.Mo2IniPath}|{(_main.FixedProfileKey is { } key ? _main.Settings.FixedProfiles.GetValueOrDefault(key) : null)}|{_main.Settings.GameFolder}";
 
     private async Task ReloadIfChangedAsync()
     {
@@ -208,13 +303,13 @@ public partial class SettingsViewModel : ObservableObject
         if (!LaunchedFromMo2)
         {
             s.Mo2IniPath = string.IsNullOrWhiteSpace(Mo2IniPath) ? null : Mo2IniPath;
-            s.Mo2Profile = string.IsNullOrWhiteSpace(Mo2Profile) ? null : Mo2Profile;
             s.GameFolder = string.IsNullOrWhiteSpace(GameFolder) ? null : GameFolder;
         }
         s.UseFaceFinder = UseFaceFinder;
         s.Generator = Generator.Kind;
         _main.SaveSettings();
         if (generatorChanged && _main.Setup != null) _main.Mugshots.Generator = CreateGenerator(_main.Setup);
+        ShowRendererProblem();
         if (picturesChanged) _main.Chooser?.RestartPictures();
         if (UseFaceFinder && _main.Catalog == null && _main.Chooser != null) _main.StartFaceFinder();
         if (!UseFaceFinder) _main.StopDownloadAll();
@@ -232,19 +327,19 @@ public partial class SettingsViewModel : ObservableObject
         RefreshOwnSkinMods();
         ExcludeHeight = s.ExcludeHeight;
         Generator = GeneratorOptions.First(g => g.Kind == s.Generator);
+        ShowRendererProblem();
         LoadProfiles();
-        Mo2Profile = _main.Setup?.ProfileName ?? s.Mo2Profile ?? Profiles.FirstOrDefault();
         Status = _main.SetupDescription;
         Manager = ManagerOptions.First(o => o.Kind == _main.Manager);
         _loadedWith = SetupChoice;
         OnPropertyChanged(nameof(LaunchedFromMo2));
+        OnPropertyChanged(nameof(HasSetup));
         OnPropertyChanged(nameof(SavedFilesLocation));
         OnPropertyChanged(nameof(UsesOwnSavedFilesLocation));
     }
 
     partial void OnMo2IniPathChanged(string? value)
     {
-        LoadProfiles();
         Persist();
         ReloadSoon();
     }
@@ -252,12 +347,17 @@ public partial class SettingsViewModel : ObservableObject
     private void LoadProfiles()
     {
         Profiles.Clear();
-        try
-        {
-            if (!string.IsNullOrWhiteSpace(Mo2IniPath) && File.Exists(Mo2IniPath))
-                foreach (var p in Mo2Instance.Load(Mo2IniPath).ListProfiles()) Profiles.Add(p);
-        }
-        catch (Exception failure) { Core.Logging.NamLog.Failed(failure); /* unreadable ini: leave empty */ }
+        Profiles.Add(new(null, () => _main.ActiveProfile is { } active
+            ? NamText.Get("Settings · Setup / Profile: automatic", ("profile", active)) : NamText.Get("Settings · Setup / Profile: automatic, not known")));
+        foreach (var name in _main.Setup?.Mo2?.ListProfiles() ?? []) Profiles.Add(new(name, () => name));
+        foreach (var profile in _main.VortexProfiles) Profiles.Add(new(profile.Id, () => profile.Name));
+        var chosen = _main.FixedProfileKey is { } key ? _main.Settings.FixedProfiles.GetValueOrDefault(key) : null;
+        Profile = Profiles.FirstOrDefault(p => string.Equals(p.Id, chosen, StringComparison.OrdinalIgnoreCase)) ?? Profiles[0];
+
+        PicksProfileOptions.Clear();
+        PicksProfileOptions.Add(new(null, () => NamText.Get("Settings · Setup / Picks profile: default")));
+        foreach (var profile in _main.Settings.PicksProfiles.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)) PicksProfileOptions.Add(new(profile.Id, () => profile.Name));
+        PicksProfile = PicksProfileOptions.First(p => p.Id == _main.Settings.PicksProfileInUse?.Id);
     }
 
     public IMugshotGenerator? CreateGenerator(GameSetup setup) => _main.Settings.Generator switch
@@ -395,6 +495,13 @@ public partial class SettingsViewModel : ObservableObject
             AppSettings.AppName, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
         if (answer == System.Windows.MessageBoxResult.Yes) await _main.MoveSavedFilesAsync(d.FolderName);
     }
+}
+
+/// <summary>One line of a profile list in Settings (no id: Automatic, or the Default picks profile).</summary>
+public sealed record ProfileOption(string? Id, Func<string> Text)
+{
+    public string Label => Text();
+    public override string ToString() => Label;
 }
 
 public sealed record ManagerOption(ModManager Kind, Func<string> Text)

@@ -27,6 +27,9 @@ public sealed class PicksRequest
     /// <summary>The folder NAM keeps its saved files in: the picks list and NAM.log go there.</summary>
     public required string SavedFolder { get; init; }
 
+    /// <summary>The folder of the picks profile being saved: its picks list and own skin faces go there (null: <see cref="SavedFolder"/>, "Default").</summary>
+    public string? ListFolder { get; init; }
+
     /// <summary>The add-ons of the picked faces (null: none), and the ones you ticked for Save's question (<see cref="AddOnScan.Key"/>).</summary>
     public AddOnScan? AddOns { get; init; }
     public IReadOnlySet<string> AddOnTicks { get; init; } = new HashSet<string>();
@@ -120,6 +123,8 @@ public static class PicksWriter
         }
         var setup = request.Setup;
         Directory.CreateDirectory(request.SavedFolder);
+        var listFolder = request.ListFolder ?? request.SavedFolder;
+        Directory.CreateDirectory(listFolder);
         NifCache.Begin(request.SavedFolder); // meshes read by earlier Saves aren't read again
 
         // NPCs to write: everything you set, and of the others those that differ from what the game shows.
@@ -134,7 +139,7 @@ public static class PicksWriter
         var written = work.Select(w => w.Look).ToList();
         // "Use own skin" faces are written once and kept while in use: those this Save's list doesn't use are deleted once
         // it's written (with it off, none are left).
-        var ownSkinFolder = Path.Combine(request.SavedFolder, OwnSkin.FolderName);
+        var ownSkinFolder = Path.Combine(listFolder, OwnSkin.FolderName);
         var ownSkinUsed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Took("picks");
 
@@ -304,17 +309,11 @@ public static class PicksWriter
             if (skinKey.IsNull || !records.TryResolve<IArmorGetter>(skinKey, out var skin)) return lines;
             var races = new HashSet<FormKey> { raceKey };
             if (!race.ArmorRace.IsNull) races.Add(race.ArmorRace.FormKey);
-            // A face's own body skin made for another race: the game part fits its pieces to this race, as it does in game.
-            bool Fits(IArmorAddonGetter piece, IReadOnlySet<FormKey> to) => to.Contains(piece.Race.FormKey) || piece.AdditionalRaces.Any(r => to.Contains(r.FormKey));
-            if (fitRaces is { Count: > 0 }
-                && !skin.Armature.Any(a => records.TryResolve<IArmorAddonGetter>(a.FormKey, out var piece) && Fits(piece, races)))
-                races.UnionWith(fitRaces);
             var textures = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             var pieces = new List<string> { $"body skin: {skinKey}" };
-            foreach (var link in skin.Armature)
+            var addons = skin.Armature.Select(a => records.TryResolve<IArmorAddonGetter>(a.FormKey, out var piece) ? piece : null).OfType<IArmorAddonGetter>().ToList();
+            foreach (var addon in PiecesShown(addons, races, fitRaces))
             {
-                if (!records.TryResolve<IArmorAddonGetter>(link.FormKey, out var addon)) continue;
-                if (!races.Contains(addon.Race.FormKey) && !addon.AdditionalRaces.Any(r => races.Contains(r.FormKey))) continue;
                 var own = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
                 var mesh = "";
                 if ((female ? addon.WorldModel?.Female : addon.WorldModel?.Male)?.File.DataRelativePath.Path is { Length: > 0 } model)
@@ -711,7 +710,7 @@ public static class PicksWriter
         writer.Choice = null;
         files.Tag = "";
         report.NpcsChanged += request.NextInLine?.Count ?? 0;
-        SaveRecord.Store(saved);
+        SaveRecord.Store(saved, listFolder);
 
         Took($"{work.Count} faces");
         report.Timings.AddRange(parts.OrderByDescending(p => p.Value).Select(p => ($"  of which {p.Key}", p.Value)));
@@ -751,7 +750,7 @@ public static class PicksWriter
         forms.WriteDefinitions();
 
         progress?.Report(NamText.Get("Summary · Save / Writing picks list"));
-        var listPath = Path.Combine(request.SavedFolder, ListFile);
+        var listPath = Path.Combine(listFolder, ListFile);
         var temp = listPath + ".tmp"; // the game never sees half a list
         File.WriteAllText(temp, writer.ToString(), new UTF8Encoding(false));
         File.Move(temp, listPath, overwrite: true);
@@ -889,6 +888,17 @@ public static class PicksWriter
         }
         npc.Race.SetTo(race);
         return npc;
+    }
+
+    /// <summary>
+    /// The pieces of a body skin an NPC shows: those for its race, or with a face made for another race
+    /// (<paramref name="faceRaces"/>), the ones the face's owner shows. The game part does the same (FitBody in Looks.cpp).
+    /// </summary>
+    internal static List<IArmorAddonGetter> PiecesShown(IReadOnlyList<IArmorAddonGetter> pieces, IReadOnlyCollection<FormKey> npcRaces, IReadOnlyCollection<FormKey>? faceRaces)
+    {
+        List<IArmorAddonGetter> For(IReadOnlyCollection<FormKey> races) =>
+            pieces.Where(p => races.Contains(p.Race.FormKey) || p.AdditionalRaces.Any(r => races.Contains(r.FormKey))).ToList();
+        return faceRaces is { Count: > 0 } && For(faceRaces) is { Count: > 0 } shown ? shown : For(npcRaces);
     }
 
     /// <summary>A copied face whose NPC has no body of its own: the race's body, not the target's own.</summary>

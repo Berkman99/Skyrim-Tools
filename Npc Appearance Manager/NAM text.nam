@@ -334,6 +334,18 @@ Not installed
 # No mugshot found
 <gray>No mugshot</gray>
 
+# The internal renderer couldn't start
+<yellow>Render failed: Needs a graphics card</yellow>
+
+# Hover text of it
+The internal renderer couldn't start. If you have a graphics card, update its driver and restart NAM.
+
+# Portrait Creator isn't there
+<yellow>Render failed: Portrait Creator not found</yellow>
+
+# The renderer couldn't draw this face
+<yellow>Render failed: Cannot render mugshot</yellow>
+
 # Mugshot file is broken
 <gray>Mugshot couldn't be read</gray>
 
@@ -734,6 +746,45 @@ Browse...
 # MO2 profile list
 MO2 profile
 
+# Vortex profile list
+Vortex profile
+
+# Hover text of the MO2 and Vortex profile lists
+Automatic follows the profile that's active in your mod manager. Pick one to keep NAM on it.
+
+# First choice in the MO2 and Vortex profile lists
+Automatic ({profile})
+
+# First choice when NAM can't tell which one is active
+Automatic
+
+# Picks profile list
+Picks profile
+
+# Picks profile list: first choice
+Default
+
+# New button
+New...
+
+# Rename button
+Rename...
+
+# Delete button
+Delete
+
+# Explanation of picks profiles with MO2
+<gray>Your picks, copied faces, names and Use / Don't use mods. Each profile remembers its own.</gray>
+
+# Explanation of picks profiles with Vortex
+<gray>Your picks, copied faces, names and Use / Don't use mods. Each Vortex profile remembers its own.</gray>
+
+# Explanation of picks profiles without a mod manager
+<gray>Your picks, copied faces, names and Use / Don't use mods.</gray>
+
+# Pop-up: delete a picks profile
+Delete the picks profile "{name}"? Its picks, copied faces, names, favorites and Use / Don't use mods will be gone.
+
 # Skyrim folder box
 Skyrim game folder
 
@@ -745,6 +796,39 @@ Only needed when NAM can't find Skyrim by itself. With Mod Organizer, its own ga
 
 # Button next to the Skyrim folder box
 Browse...
+
+
+[New and Rename picks profile]
+
+# Title of the new window
+New picks profile
+
+# Title of the rename window
+Rename picks profile
+
+# Name box when empty
+<gray>Name</gray>
+
+# Choice: start empty
+Start empty
+
+# Choice: copy the one in use
+Copy "{name}"
+
+# Create button
+Create
+
+# Rename button of the window
+Rename
+
+# Cancel button
+Cancel
+
+# Problem: no name
+<yellow>Give it a name.</yellow>
+
+# Problem: name taken
+<yellow>You already have a picks profile with that name.</yellow>
 
 
 [Line with your setup]
@@ -852,7 +936,7 @@ NAM couldn't move your files: {error} Nothing was lost: NAM is still using the o
 Mugshots
 
 # Explanation
-<gray>Mugshots are loaded in this order: 1. Mugshots 2. FaceFinder 3. Renderer (fallback).</gray>
+<gray>Mugshots are loaded in this order: 1. Mugshots 2. FaceFinder 3. Renderer (Fallback).</gray>
 
 
 [1 Your mugshots]
@@ -991,6 +1075,12 @@ Internal renderer <gray>(Recommended)</gray>
 # Renderer list: Portrait Creator
 Portrait Creator
 
+# Line under the list: the internal renderer couldn't start
+<yellow>Needs a graphics card.</yellow>
+
+# Line under the list: Portrait Creator isn't there
+<yellow>Portrait Creator not found.</yellow>
+
 # Regenerate button
 Regenerate renders
 
@@ -1033,10 +1123,10 @@ Exclude height
 Use own skin
 
 # Explanation of use own skin
-<gray>NPCs get the same face and body skin as your character instead of the one their mod comes with. Face mods your skin doesn't fit (e.g. COtR NPCs), aren't listed.</gray>
+<gray>NPCs get the same face and body skin as your character instead of the one their mod comes with. Face mods your skin doesn't fit (e.g. COtR NPCs) or mods that already use it, aren't listed.</gray>
 
 # List when empty
-<gray>No face mods to choose yet: pick faces first.</gray>
+<gray>No mods to choose yet: they will show up here after pick them.</gray>
 
 # Explanation under the list
 

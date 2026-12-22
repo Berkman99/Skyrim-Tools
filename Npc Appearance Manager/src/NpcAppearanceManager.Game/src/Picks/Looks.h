@@ -12,7 +12,7 @@ namespace NAM::Looks
         RE::TESObjectARMO*            skin = nullptr;
         bool                          raceSkin = false;  // "none": no body of its own, so the race's
         bool                          usesOwnSkin = false;  // a picked face without a body skin: your skin, never another mod's body for the NPC
-        std::vector<RE::TESRace*>     bodyRaces;         // a copied face's own race (and its armor race): the body's pieces for it fit the NPC too
+        std::vector<RE::TESRace*>     bodyRaces;         // a copied face's own race (and its armor race): the NPC shows the body's pieces for it
         bool plannedBody = true;  // the body Save planned (for NAM.log): not when its race's mod was turned on or off since
         RE::BGSColorForm*             hairColor = nullptr;
         RE::BGSTextureSet*            headTexture = nullptr;

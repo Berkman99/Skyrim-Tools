@@ -4,6 +4,7 @@
 #include "Log/FileSink.h"
 #include "Log/Record.h"
 #include "Log/Trail.h"
+#include "Picks/List.h"
 #include "Picks/Picks.h"
 #include "Picks/Voices.h"
 
@@ -46,9 +47,9 @@ namespace
         log->flush_on(spdlog::level::info);
         spdlog::set_default_logger(std::move(log));
         spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [game] %v");  // milliseconds: to compare with other mods' logs
-        // Which Skyrim and SKSE, for bug reports.
-        SKSE::log::info("==== Skyrim {} started · SKSE {} ====", REL::Module::get().version().string("."sv),
-            REL::Version::unpack(a_skse->SKSEVersion()).string("."sv));
+        // Which Skyrim, SKSE and NAM, for bug reports.
+        SKSE::log::info("==== Skyrim {} started · SKSE {} · NAM {}.{}.{} ====", REL::Module::get().version().string("."sv),
+            REL::Version::unpack(a_skse->SKSEVersion()).string("."sv), NAM::kVersionMajor, NAM::kVersionMinor, NAM::kVersionPatch);
         if (!trimFailed.empty()) {
             SKSE::log::warn("Couldn't shorten NAM.log: {}", trimFailed);
         }
@@ -86,6 +87,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
     if (const auto file = LogFile()) {
         NAM::Trail::Start(file->parent_path());
     }
+    NAM::Picks::ListFolder();  // which list this modlist uses: everything below reads from it
     NAM::Record::Preload();
 
     // Each step says when it starts, so the last line before a crash names the step it happened in.

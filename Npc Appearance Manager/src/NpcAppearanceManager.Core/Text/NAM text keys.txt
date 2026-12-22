@@ -127,6 +127,10 @@ Hover text of a mugshot without a face => Pick faces / No face for this NPC (too
 Still loading => Pick faces / Mugshot loading | gray
 Waiting for FaceFinder => Pick faces / Waiting for FaceFinder | gray
 No mugshot found => Pick faces / No mugshot | gray
+The internal renderer couldn't start => Pick faces / Renderer couldn't start | gray
+Hover text of it => Pick faces / Renderer couldn't start (tooltip)
+Portrait Creator isn't there => Pick faces / Portrait Creator not found | gray
+The renderer couldn't draw this face => Pick faces / Face not rendered | gray
 Mugshot file is broken => Pick faces / Mugshot unreadable | gray
 Random face => Pick faces / Random face in game | gray
 
@@ -276,10 +280,35 @@ MO2 instance box => Settings · Setup / MO2 instance
 MO2 instance box when empty => Settings · Setup / ModOrganizer.ini (hint) | gray
 Button next to the MO2 instance box => Settings · Setup / Browse...
 MO2 profile list => Settings · Setup / MO2 profile
+Vortex profile list => Settings · Setup / Vortex profile
+Hover text of the MO2 and Vortex profile lists => Settings · Setup / Automatic follows the profile… (tooltip)
+First choice in the MO2 and Vortex profile lists => Settings · Setup / Profile: automatic
+First choice when NAM can't tell which one is active => Settings · Setup / Profile: automatic, not known
+Picks profile list => Settings · Setup / Picks profile
+Picks profile list: first choice => Settings · Setup / Picks profile: default
+New button => Settings · Setup / New picks profile...
+Rename button => Settings · Setup / Rename picks profile...
+Delete button => Settings · Setup / Delete picks profile
+Explanation of picks profiles with MO2 => Settings · Setup / About picks profiles, MO2 | gray
+Explanation of picks profiles with Vortex => Settings · Setup / About picks profiles, Vortex | gray
+Explanation of picks profiles without a mod manager => Settings · Setup / About picks profiles | gray
+Pop-up: delete a picks profile => Settings · pop-ups / Delete picks profile
 Skyrim folder box => Settings · Setup / Skyrim game folder
 Hover text of the Skyrim folder box => Settings · Setup / Only needed when NAM can t… (tooltip)
 Skyrim folder box when empty => Settings · Setup / The folder with SkyrimSE.exe (empty: NAM… (hint) | gray
 Button next to the Skyrim folder box => Settings · Setup / Browse... 2
+
+[SETTINGS · New and Rename picks profile]
+Title of the new window => Picks profile window / New picks profile (window title)
+Title of the rename window => Picks profile window / Rename picks profile (window title)
+Name box when empty => Picks profile window / Name (hint) | gray
+Choice: start empty => Picks profile window / Start empty
+Choice: copy the one in use => Picks profile window / Copy the one in use
+Create button => Picks profile window / Create
+Rename button of the window => Picks profile window / Rename
+Cancel button => Picks profile window / Cancel
+Problem: no name => Picks profile window / No name | yellow
+Problem: name taken => Picks profile window / Name taken | yellow
 
 [SETTINGS · Line with your setup]
 Still looking => Settings / Looking for your game | gray
@@ -368,6 +397,8 @@ Hover text of the renderer list => Settings · Mugshots / Internal renderer need
 Renderer list: off => Settings · Mugshots / Renderer: off
 Renderer list: internal => Settings · Mugshots / Renderer: internal
 Renderer list: Portrait Creator => Settings · Mugshots / Renderer: Portrait Creator
+Line under the list: the internal renderer couldn't start => Settings · Mugshots / Renderer couldn't start | yellow
+Line under the list: Portrait Creator isn't there => Settings · Mugshots / Portrait Creator not found | yellow
 Regenerate button => Settings · Mugshots / Regenerate renders
 Hover text of the regenerate button => Settings · Mugshots / Deletes the mugshots the selected renderer… (tooltip)
 Tick box: render all => Settings · Mugshots / Render all NPCs

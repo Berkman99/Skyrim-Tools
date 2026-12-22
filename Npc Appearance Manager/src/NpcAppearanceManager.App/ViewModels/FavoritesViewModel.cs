@@ -52,8 +52,12 @@ public partial class FavoritesViewModel : ObservableObject
 
     public ObservableCollection<FavoriteViewModel> Items { get; } = [];
 
+    /// <summary>The picks this page was made for: they stay its own while NAM changes to another picks profile.</summary>
+    private readonly ProfileSelections _selections;
+
     public FavoritesViewModel(MainViewModel main, NpcChooserViewModel chooser)
     {
+        _selections = main.Selections;
         _main = main;
         _chooser = chooser;
         Reload();
@@ -68,7 +72,7 @@ public partial class FavoritesViewModel : ObservableObject
         Items.Clear();
         _notShown.Clear();
         var byKey = _chooser.Rows.ToDictionary(r => r.Entry.FormKey.ToString(), StringComparer.OrdinalIgnoreCase);
-        foreach (var saved in _main.Selections.Favorites)
+        foreach (var saved in _selections.Favorites)
             if (byKey.TryGetValue(saved.From, out var row) && Make(row, _chooser.InstalledFaceOrSame(row, PickKeys.Load(saved.Face, row.Entry.Looks))) is { } favorite)
                 Items.Add(favorite);
             else _notShown.Add(saved);
@@ -118,7 +122,7 @@ public partial class FavoritesViewModel : ObservableObject
 
     private void Save()
     {
-        _main.Selections.Favorites = Items.Select(f => new FaceCopy { From = f.Row.Entry.FormKey.ToString(), Face = PickKeys.Save(f.Face, f.Row.Entry.Looks) })
+        _selections.Favorites = Items.Select(f => new FaceCopy { From = f.Row.Entry.FormKey.ToString(), Face = PickKeys.Save(f.Face, f.Row.Entry.Looks) })
             .Concat(_notShown).ToList();
         _main.SaveSettings();
         _chooser.RefreshFavoriteMenus();
