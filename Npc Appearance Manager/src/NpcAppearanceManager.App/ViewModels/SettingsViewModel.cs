@@ -126,6 +126,12 @@ public partial class SettingsViewModel : ObservableObject
 
     private bool _refreshing;
 
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (_main?.CurrentStep is Page.Settings && System.Windows.Application.Current?.Dispatcher.CheckAccess() == true) _main.CheckScreenSoon();
+    }
+
     public void Refresh()
     {
         _refreshing = true;
@@ -292,7 +298,17 @@ public partial class SettingsViewModel : ObservableObject
         bool readable = _main.Manager == ModManager.Mo2
             ? Mo2Instance.FindIni(s.Mo2IniPath) != null
             : s.GameFolder == null || File.Exists(Path.Combine(s.GameFolder, "Data", "Skyrim.esm"));
-        if (!readable || SetupChoice == _loadedWith || _main.BusyMessage != null) return;
+        // Mod Organizer chosen and its box empty: nothing of the old choice stays loaded, and the top says what's missing.
+        var nothingSet = _main.Manager == ModManager.Mo2 && string.IsNullOrWhiteSpace(s.Mo2IniPath) && _main.Setup is not { IsMo2: true };
+        var why = SetupChoice == _loadedWith ? "it's what's loaded already"
+            : _main.BusyMessage != null ? $"NAM is busy (\"{_main.BusyMessage}\")"
+            : readable || nothingSet ? null
+            : _main.Manager == ModManager.Mo2 ? $"no ModOrganizer.ini at the MO2 instance \"{s.Mo2IniPath}\"" : $"no Data\\Skyrim.esm in the game folder \"{s.GameFolder}\"";
+        if (why != null)
+        {
+            Core.Logging.NamLog.Write($"Setup changed in Settings ({_main.Manager}), nothing read again: {why}.");
+            return;
+        }
         await _main.ReloadAsync();
         Refresh();
     }

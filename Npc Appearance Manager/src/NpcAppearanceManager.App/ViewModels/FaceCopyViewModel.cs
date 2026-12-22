@@ -372,6 +372,7 @@ public partial class FaceCopyViewModel : ObservableObject
         finally { _redrawingSource = false; }
         if (Source != keep) Source = keep;
         FillSourceRaces();
+        _main.CheckScreenSoon();
     }
 
     private void FillSourceRaces() => Chooser.FillRaces(SourceRaceFilters,
@@ -388,10 +389,12 @@ public partial class FaceCopyViewModel : ObservableObject
         r => r == Target || NpcChooserViewModel.Matches(r, Chooser.SearchText, Chooser.ModFilter, Chooser.HideSingleLook, Chooser.HideDisabled,
             Chooser.ShowPicksOnly, Chooser.HidePicked, withCopies: true, gender: Chooser.GenderFilter, showGeneric: Chooser.ShowGenericNpcs), Chooser.RaceFilter);
 
+    internal static string SummaryText(int copied) => copied == 1 ? NamText.Get("Copy faces / 1 face copied") : NamText.Get("Copy faces / Faces copied", ("count", copied.ToString("N0")));
+
     private void UpdateSummary()
     {
         var copied = Chooser.CopiedCount;
-        LiveText.Set(this, "Summary", () => Summary = copied == 1 ? NamText.Get("Copy faces / 1 face copied") : NamText.Get("Copy faces / Faces copied", ("count", copied.ToString("N0"))));
+        LiveText.Set(this, "Summary", () => Summary = SummaryText(copied));
     }
 
     /// <summary>Takes the copied face off NPC 1 (its pick in Pick faces applies again).</summary>

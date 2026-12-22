@@ -356,6 +356,7 @@ public partial class MainViewModel : ObservableObject
     public bool TryDetectSetup(out string problem)
     {
         problem = "";
+        Views.ShownLog.StartOver();
         LiveText.Set(this, "VortexWarning", () => VortexWarning = null);
         try
         {
@@ -374,13 +375,13 @@ public partial class MainViewModel : ObservableObject
                     _askedProfile = null;
                     Use(ReadMo2(instance, null, "Saved Mod Organizer 2 instance", Settings.FixedProfiles.GetValueOrDefault(FixedKey(instance)), Settings.GameFolder));
                 }
-                else return Fail(out problem, () => NamText.Get("Settings / No MO2 instance"));
+                else return Fail(out problem, () => NamText.Get("Settings / No MO2 instance"), $"Mod Organizer didn't open NAM or wasn't recognised (see \"Opened by\"), and Settings' MO2 instance is {(string.IsNullOrWhiteSpace(Settings.Mo2IniPath) ? "empty" : $"not one: {Settings.Mo2IniPath}")}");
             }
             else
             {
                 var game = FindGame(manager);
                 if (game == null || !File.Exists(Path.Combine(game, "Data", "Skyrim.esm")))
-                    return Fail(out problem, () => NamText.Get("Settings / No Skyrim folder"));
+                    return Fail(out problem, () => NamText.Get("Settings / No Skyrim folder"), game == null ? "Settings' game folder is empty, and neither Steam nor Vortex knows one" : $"no Data\\Skyrim.esm in {game}");
                 if (Settings.GameFolder == null)
                 {
                     // Remembered, so the Settings page shows it and it's still known next time.
@@ -390,7 +391,7 @@ public partial class MainViewModel : ObservableObject
                 if (manager == ModManager.Vortex && !Vortex.HasDeployed(game))
                 {
                     LiveText.Set(this, "VortexWarning", () => VortexWarning = NamText.Get("Settings / Vortex not deployed, what to do"));
-                    return Fail(out problem, () => NamText.Get("Settings / Vortex not deployed"));
+                    return Fail(out problem, () => NamText.Get("Settings / Vortex not deployed"), $"no {Vortex.DeploymentFile} in {game}\\Data");
                 }
                 Use(manager == ModManager.Vortex
                     ? ReadVortex(game, Mo2Detector.LaunchedFromVortex() ? "Launched from Vortex" : "Vortex", Settings.FixedProfiles.GetValueOrDefault(FixedKey(null)))
@@ -398,17 +399,18 @@ public partial class MainViewModel : ObservableObject
             }
         }
         catch (Exception ex) { Core.Logging.NamLog.Failed(ex);
-            return Fail(out problem, () => NamText.Get("Settings / Setup unreadable", ("error", ex.Message)));
+            return Fail(out problem, () => NamText.Get("Settings / Setup unreadable", ("error", ex.Message)), ex.ToString());
         }
 
         LiveText.Set(this, "SetupDescription", () => SetupDescription = Describe(Setup!));
         PicksProfiles.WriteMap(Settings);
         Core.Logging.NamLog.UseFolder(StorageLocation.Current);
-        Core.Logging.NamLog.Write("Setup: " + SetupDescription);
+        Core.Logging.NamLog.Write($"Setup: {SetupDescription} ({Setup!.HowFound})");
         var skyrimEsm = Setup!.ResolvePluginPath("Skyrim.esm");
         Core.Logging.NamLog.Write($"Skyrim folder: {Setup.GameFolder} · Skyrim.esm: {skyrimEsm ?? "NOT FOUND"} · {Setup.LoadOrder.Count:N0} plugins in the load order");
         Core.Logging.SetupLog.Settings(Settings);
         Core.Logging.SetupLog.ModList(Setup);
+        Core.Logging.MatchChecks.Setup(Setup.Manager, Setup);
         ResetPlugins();
         UseOwnMugshotsFolder();
         Mugshots.Generator = SettingsPage.CreateGenerator(Setup);
@@ -434,10 +436,14 @@ public partial class MainViewModel : ObservableObject
     /// <summary>No usable setup: the steps close until it's fixed in Settings.</summary>
     private Func<string>? _setupProblem;
 
-    private bool Fail(out string problem, Func<string> message)
+    /// <param name="why">For NAM.log: what was looked for, where, and what's wrong with it.</param>
+    private bool Fail(out string problem, Func<string> message, string why)
     {
         _setupProblem = message;
         problem = message();
+        Core.Logging.NamLog.UseFolder(StorageLocation.Current); // it's in the file while NAM is still open
+        Core.Logging.NamLog.Write($"Nothing loaded: {problem} Mod manager: {Settings.Manager?.ToString() ?? "not chosen"}. Why: {why}.");
+        Core.Logging.MatchChecks.Setup(Manager, null);
         Setup = null;
         Settings.Modlist = null;
         ActiveProfile = null;
@@ -529,6 +535,7 @@ public partial class MainViewModel : ObservableObject
         if (Setup == null) return;
         var setup = Setup;
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        var state = ReadModsState(setup);
         // What happens after the NPCs are read, before the first step shows, for NAM.log.
         var lap = new System.Diagnostics.Stopwatch();
         var laps = new List<string>();
@@ -551,6 +558,8 @@ public partial class MainViewModel : ObservableObject
         });
         if (Index == null) return;
         LogScan(Index, PreScan, clock.Elapsed);
+        _modsAsRead = await state;
+        Core.Logging.MatchChecks.Listed(setup, Index);
         if (ArchiveHelper.UnreadableArchives is { Count: > 0 } broken)
         {
             foreach (var archive in broken) Core.Logging.NamLog.Write($"Couldn't read archive (damaged): {archive}");
@@ -564,6 +573,7 @@ public partial class MainViewModel : ObservableObject
         FacePlugins = Task.Run(() => new FacePlugins(setup, plugins));
         MakePages(Index, Lap);
         WatchMods(setup);
+        CheckModsSoon(); // what changed while they were read
         ShowPage(Page.Mods);
         Lap("showing Pick mods");
         Core.Logging.NamLog.Write("After loading: " + string.Join(", ", laps) + ".");
@@ -737,6 +747,7 @@ public partial class MainViewModel : ObservableObject
     public void ShowPage(Page page)
     {
         CurrentStep = page;
+        CheckScreenSoon();
         CurrentPage = page switch
         {
             Page.Mods => (object?)ModPicker ?? SettingsPage,
@@ -774,9 +785,113 @@ public partial class MainViewModel : ObservableObject
     private void WatchMods(GameSetup setup)
     {
         _watcher?.Dispose();
-        _watcher = new ModWatcher(setup, [AppSettings.CacheFolder, Settings.EffectiveMugshotsFolder, StorageLocation.Current],
-            followsMo2: _askedProfile == null && !Settings.FixedProfiles.ContainsKey(FixedKey(setup.Mo2)));
+        _watcher = new ModWatcher(setup, OwnFolders,
+            followsMo2: FollowsMo2(setup));
         _watcher.Changed += () => Application.Current?.Dispatcher.BeginInvoke(ModsChanged);
+    }
+
+    private string?[] OwnFolders => [AppSettings.CacheFolder, Settings.EffectiveMugshotsFolder, StorageLocation.Current];
+
+    private bool FollowsMo2(GameSetup setup) => _askedProfile == null && !Settings.FixedProfiles.ContainsKey(FixedKey(setup.Mo2));
+
+    /// <summary>The mods or files that changed, by name (a file in a mod: its mod).</summary>
+    private static List<string> ChangedNames(GameSetup setup, IReadOnlyCollection<string> paths)
+    {
+        var root = setup.Mo2?.ModsDirectory is { } mods ? mods.TrimEnd('\\') + "\\" : null;
+        return paths.Select(p => root != null && p.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? p[root.Length..].Split('\\')[0] : Path.GetFileName(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // Your mods when NAM read them, to compare with what's there now each time you come back to NAM: a change it wasn't told
+    // about would leave every page on the old mods without a word.
+    private ModsState? _modsAsRead;
+    private System.Windows.Threading.DispatcherTimer? _checkMods;
+    private int _waitingChecks;
+
+    private Task<ModsState?> ReadModsState(GameSetup setup)
+    {
+        var own = OwnFolders;
+        return Task.Run(() =>
+        {
+            try { return ModsState.Read(setup, own); }
+            catch (Exception failure) { Core.Logging.NamLog.Failed(failure); return null; }
+        });
+    }
+
+    /// <summary>You came back to NAM (from Mod Organizer, say): once it had the time to read what changed, NAM.log says when it didn't.</summary>
+    public void CheckModsSoon()
+    {
+        if (_checkMods == null)
+        {
+            _checkMods = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _checkMods.Tick += (_, _) => { _checkMods.Stop(); _ = CheckModsAsync(); };
+        }
+        _checkMods.Stop();
+        _checkMods.Start();
+    }
+
+    internal async Task CheckModsAsync()
+    {
+        if (_modsAsRead is not { } read || Setup is not { } setup || _watcher is not { } watcher || _closing) return;
+        if (_updating || watcher.HasChanges || BusyMessage != null || Build?.IsSaving == true)
+        {
+            // Noticed: it's read once what's under way is done. Still not after a minute: that's said.
+            if (++_waitingChecks == 12 && watcher.HasChanges)
+                Core.Logging.NamLog.Write($"Doesn't match: your mods changed, NAM noticed, but hasn't read them again for a minute. Why: {(BusyMessage is { } busy ? $"NAM is busy (\"{busy}\")" : Build?.IsSaving == true ? "Save is running" : _updating ? "it's still reading them" : "reading them fails")}.");
+            CheckModsSoon();
+            return;
+        }
+        _waitingChecks = 0;
+        var now = await ReadModsState(setup);
+        if (now == null || read.ChangedTo(now).Count == 0 && now.SelectedProfile == setup.ProfileName) return;
+        await Task.Delay(3000); // Windows may just be telling
+        if (_modsAsRead != read || Setup != setup || _updating || watcher != _watcher || watcher.HasChanges || _closing) return;
+        if (Core.Logging.MatchChecks.Mods(read, now, watcher.Explain()) is { } line) Core.Logging.NamLog.Repeated("Mods not read again", line);
+        if (setup.Mo2 == null || now.SelectedProfile is not { } selected || selected.Equals(setup.ProfileName, StringComparison.OrdinalIgnoreCase)) return;
+        Core.Logging.NamLog.Repeated("Profile", FollowsMo2(setup)
+            ? $"Doesn't match: Mod Organizer is on the profile \"{selected}\", but NAM still shows \"{setup.ProfileName}\". Why: {watcher.Explain()}."
+            : $"Mod Organizer is on the profile \"{selected}\"; NAM stays on \"{setup.ProfileName}\", as {(_askedProfile != null ? "the command line asks" : "chosen in Settings")}.");
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _checkScreen;
+    private int _screenChanges;
+
+    /// <summary>A list, tick or pick changed: once it's quiet, NAM.log says when what the page shows doesn't match them (see <see cref="ScreenChecks"/>).</summary>
+    public void CheckScreenSoon()
+    {
+        _screenChanges++;
+        if (_checkScreen == null)
+        {
+            _checkScreen = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(1.5) };
+            _checkScreen.Tick += (_, _) => { _checkScreen.Stop(); _ = CheckScreenAsync(); };
+        }
+        _checkScreen.Stop();
+        _checkScreen.Start();
+    }
+
+    internal async Task<IReadOnlyList<string>> CheckScreenAsync()
+    {
+        try
+        {
+            if (_closing || BusyMessage != null || _updating) return [];
+            if (CurrentStep is Page.Settings)
+            {
+                var settings = ScreenChecks.Settings(this).ToList();
+                foreach (var line in settings) Core.Logging.NamLog.Repeated("Screen", Core.Logging.MatchChecks.Mark + line);
+                return settings;
+            }
+            if (ScreenChecks.Look(this) is not { } screen) return [];
+            var changes = _screenChanges;
+            var wrong = await Task.Run(() => screen.Wrong().ToList());
+            if (changes != _screenChanges || _closing) return []; // changed meanwhile: it's looked at again
+            foreach (var line in wrong) Core.Logging.NamLog.Repeated("Screen", Core.Logging.MatchChecks.Mark + line);
+            return wrong;
+        }
+        catch (Exception failure)
+        {
+            Core.Logging.NamLog.Failed(failure);
+            return [];
+        }
     }
 
     private void ModsChanged()
@@ -809,12 +924,14 @@ public partial class MainViewModel : ObservableObject
             var gameFolder = Settings.GameFolder;
             var stayOn = FixedProfileKey is { } key ? Settings.FixedProfiles.GetValueOrDefault(key) : null;
             var asked = _askedProfile;
+            Task<ModsState?>? state = null;
             var (read, plugins, preScan, index) = await Task.Run(() =>
             {
                 var r = old.Mo2 is { } mo2 ? ReadMo2(Mo2Instance.Load(mo2.IniPath), asked, old.HowFound, stayOn, gameFolder)
                     : old.Manager == ModManager.Vortex ? ReadVortex(old.GameFolder, old.HowFound, stayOn)
                     : new(GameSetup.FromGameFolder(old.GameFolder, old.HowFound), null, []);
                 var s = r.Setup;
+                state = ReadModsState(s);
                 var p = new PluginCache(s);
                 var pre = ModPreScanner.Scan(s);
                 return (r, p, pre, NpcScanner.Scan(s, pre.Where(m => m.IsAppearanceMod).ToList(), pre, p));
@@ -833,6 +950,7 @@ public partial class MainViewModel : ObservableObject
             var oldPicks = Settings.PicksProfileInUse;
             Use(read);
             var setup = read.Setup;
+            _modsAsRead = await state!;
             _plugins = plugins;
             PreScan = preScan;
             Index = index;
@@ -851,15 +969,17 @@ public partial class MainViewModel : ObservableObject
             if (setup.ProfileName != old.ProfileName) WatchMods(setup);
             // The old plugins are closed once nothing reads them any more.
             _ = oldFacePlugins.ContinueWith(_ => oldPlugins?.Dispose(), TaskScheduler.Default);
-            Core.Logging.NamLog.Write($"Your mods changed: read again in {clock.Elapsed.TotalSeconds:0.0} s.");
+            Core.Logging.NamLog.Write($"Your mods changed: read again in {clock.Elapsed.TotalSeconds:0.0} s. What changed: {(everything ? "too much at once to list" : Core.Logging.MatchChecks.Some(ChangedNames(setup, paths)))}.");
             Core.Logging.SetupLog.ModList(setup);
             LogScan(index, preScan, clock.Elapsed);
+            Core.Logging.MatchChecks.Setup(setup.Manager, setup);
+            Core.Logging.MatchChecks.Listed(setup, index);
             ShowPage(CurrentStep); // the page you're on, from what was read (its NPCs and filters as you had them)
             if (CurrentStep != Page.Build) Build.RefreshSummary();
         }
         catch (Exception ex)
         {
-            Core.Logging.NamLog.Write("Reading your changed mods failed: " + ex);
+            Core.Logging.NamLog.Repeated("Reading changed mods", "Reading your changed mods failed, so NAM still shows them as they were (it tries again): " + ex);
             Note(paths, everything);
         }
         finally
@@ -917,7 +1037,7 @@ public partial class MainViewModel : ObservableObject
                      })
                 try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (IOException failure) { Core.Logging.NamLog.Failed(failure); } catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
         }));
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.Environment.ProcessPath!, _args) { UseShellExecute = false });
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.Environment.ProcessPath!, Mo2Detector.RestartArguments(_args)) { UseShellExecute = false });
         Application.Current.Shutdown();
     }
 
@@ -958,7 +1078,7 @@ public partial class MainViewModel : ObservableObject
             Settings.MugshotsFolder = Path.Combine(to, mugshots[old.Length..]);
         SaveSettings();
         Core.Logging.NamLog.Write($"Moved saved files from {from} to {to}.");
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.Environment.ProcessPath!, _args) { UseShellExecute = false });
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.Environment.ProcessPath!, Mo2Detector.RestartArguments(_args)) { UseShellExecute = false });
         Application.Current.Shutdown();
     }
 

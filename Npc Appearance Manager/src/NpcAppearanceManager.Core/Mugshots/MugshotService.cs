@@ -158,6 +158,8 @@ public sealed class MugshotService
     /// <summary>Where FaceFinder pictures are saved: Mugshot Cache\FaceFinder\&lt;mod&gt;\&lt;plugin&gt;\&lt;FormID&gt;.webp.</summary>
     public static string FaceFinderPictureFolder => Path.GetDirectoryName(FaceFinderCatalog.FilePath)!;
 
+    private static string PictureFolderOf(FaceFinderFace face) => SafeFolder(face.ModName) + (face.SharesName ? $" ({face.ModId})" : "");
+
     /// <summary>The saved picture's path for a FaceFinder face (whether it's saved yet or not).</summary>
     public static string? FaceFinderPicturePath(FaceFinderFace face)
     {
@@ -165,7 +167,7 @@ public sealed class MugshotService
         var colon = key.IndexOf(':');
         var ext = Path.GetExtension(Uri.TryCreate(face.ImageUrl, UriKind.Absolute, out var uri) ? uri.AbsolutePath : "");
         if (!ImageExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)) ext = ".webp";
-        return Path.Combine(FaceFinderPictureFolder, SafeFolder(face.ModName), SafeFolder(key[(colon + 1)..]), "00" + key[..colon]) + ext;
+        return Path.Combine(FaceFinderPictureFolder, PictureFolderOf(face), SafeFolder(key[(colon + 1)..]), "00" + key[..colon]) + ext;
     }
 
     /// <summary>A file or folder name Windows accepts: no invalid characters, and no trailing spaces or dots.</summary>
@@ -346,6 +348,48 @@ public sealed class MugshotService
         try { return Directory.GetDirectories(@"\\?\" + Path.GetFullPath(root)); }
         catch (IOException failure) { Core.Logging.NamLog.Failed(failure); return []; }
         catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); return []; }
+    }
+
+    /// <summary>
+    /// Why the picture shown for a face isn't that face's (null: it is). Read back from where the picture is saved, not from
+    /// how it was looked up: the NPC and the mod it was saved for, and whether the face changed since NAM rendered it.
+    /// </summary>
+    public string? WhyNotIts(string picture, string modName, NpcLook? look, FaceFinderFace? online, FormKey npc, string? alsoNamed = null)
+    {
+        string? Under(string? root)
+        {
+            if (string.IsNullOrWhiteSpace(root)) return null;
+            var relative = Path.GetRelativePath(root, picture);
+            return relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) ? null : relative;
+        }
+        bool Same(string a, string b) => string.Equals(SafeFolder(a), SafeFolder(b), StringComparison.OrdinalIgnoreCase);
+        var (own, web, made) = (Under(_settings.EffectiveMugshotsFolder), Under(FaceFinderPictureFolder), Under(GeneratedFolder));
+        if ((own ?? web ?? made) is not { } inside) return $"it's in none of the folders this setup's mugshots come from: {picture}";
+        var parts = inside.Split(Path.DirectorySeparatorChar);
+        if (parts.Length != 3) return $"it isn't in a mod's and plugin's folder: {picture}";
+        var (folder, plugin, id) = (parts[0], parts[1], Path.GetFileNameWithoutExtension(parts[2]));
+        if (!Same(plugin, npc.ModKey.FileName.String) || !string.Equals(id, npc.ID.ToString("X8"), StringComparison.OrdinalIgnoreCase))
+            return $"it was saved for another NPC, {id} of {plugin}: {picture}";
+        if (own != null)
+        {
+            string[] names = [modName, FolderNameFor(modName), .. online == null ? Array.Empty<string>() : [online.ModName, FolderNameFor(online.ModName)],
+                .. modName == OriginalSources.BaseGameName ? OriginalSources.OlderBaseGameFolders : []];
+            return names.Any(n => Same(n, folder)) || alsoNamed != null && Normalize(alsoNamed) == Normalize(folder) ? null : $"it was saved for another mod, {folder}: {picture}";
+        }
+        if (web != null)
+        {
+            var saved = Catalog?.FacesFor(npc).Where(f => Same(PictureFolderOf(f), folder)).ToList();
+            if (saved == null) return null; // no list to compare with
+            var nexus = look?.Source.Mod.NexusId;
+            bool Its(FaceFinderFace f) => online != null ? f.ModId == online.ModId
+                : modName == OriginalSources.BaseGameName ? Catalog!.Mod(f.ModId) is { } game && FaceFinderCatalog.IsBaseGame(game)
+                : nexus != null && Catalog!.Mod(f.ModId)?.NexusId == nexus || new[] { modName, FolderNameFor(modName) }.Any(n => Normalize(n) == Normalize(f.ModName));
+            return saved.Any(Its) ? null : $"it was saved for another mod, {folder}: {picture}";
+        }
+        if (!Same(folder, Safe(modName))) return $"it was rendered for another mod, {folder}: {picture}";
+        if (look?.Faces.NifLoosePath is { } face && File.Exists(face) && File.Exists(picture) && File.GetLastWriteTimeUtc(face) is var changed && File.GetLastWriteTimeUtc(picture) is var rendered && changed > rendered)
+            return $"it was rendered on {rendered.ToLocalTime():yyyy-MM-dd HH:mm}, and the face changed after that, on {changed.ToLocalTime():yyyy-MM-dd HH:mm}: {face}";
+        return null;
     }
 
     private static string? FindImage(string pathWithoutExtension)

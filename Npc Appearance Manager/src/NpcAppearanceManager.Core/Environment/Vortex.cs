@@ -21,13 +21,17 @@ public static partial class Vortex
     public static Deployment? ReadDeployment(string gameFolder)
     {
         var path = Path.Combine(gameFolder, "Data", DeploymentFile);
-        if (!File.Exists(path)) return null;
+        if (!File.Exists(path)) return null; // expected: Vortex deployed nothing there
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
             var root = doc.RootElement;
             var staging = root.GetProperty("stagingPath").GetString();
-            if (string.IsNullOrWhiteSpace(staging) || !Directory.Exists(staging)) return null;
+            if (string.IsNullOrWhiteSpace(staging) || !Directory.Exists(staging))
+            {
+                Core.Logging.NamLog.Once($"Vortex's mods folder, as its deployed files name it, isn't there: {staging}");
+                return null;
+            }
             var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (root.TryGetProperty("files", out var list))
                 foreach (var f in list.EnumerateArray())
@@ -64,7 +68,7 @@ public static partial class Vortex
     {
         try
         {
-            if (!Directory.Exists(VortexAppData)) return null;
+            if (!Directory.Exists(VortexAppData)) return null; // expected: no Vortex
             foreach (var log in new DirectoryInfo(VortexAppData).GetFiles("vortex*.log").OrderByDescending(f => f.LastWriteTimeUtc))
             {
                 string? last = null;
@@ -79,6 +83,7 @@ public static partial class Vortex
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { Core.Logging.NamLog.Failed(ex); }
+        Core.Logging.NamLog.Once("Vortex's logs don't say where Skyrim or Vortex is.");
         return null;
     }
 

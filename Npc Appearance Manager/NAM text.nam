@@ -68,7 +68,7 @@ Looking up NPC names... {number} of {count}
 [Top of the page]
 
 # Explanation
-<teal>Use for its NPCs </teal>for face mods you want NAM to serve, they can be disabled in your modlist <white>and </white>still work. <red>Don't use for its NPCs </red>for mods you don't want faces from, they won't modify faces when enabled in your modlist. <white>Lower in Loadorder wins.</white>
+<teal>Use for its NPCs </teal>for face mods you want NAM to serve, they can be disabled in your modlist <white>and </white>still work. <red>Don't use for its NPCs </red>for mods you don't want faces from, they won't modify faces when enabled in your modlist.
 
 Press <yellow>Next </yellow>to skip this step. 
 
@@ -142,7 +142,7 @@ Click to switch: as the game shows, use for its NPCs, don't use for its NPCs
 Mugshot size
 
 # Heading of the load order
-Loadorder
+Loadorder <gray>(Lower wins)</gray>
 
 # Next button
 Next

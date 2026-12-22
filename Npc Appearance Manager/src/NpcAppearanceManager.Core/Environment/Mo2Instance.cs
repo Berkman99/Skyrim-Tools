@@ -30,7 +30,7 @@ public sealed class Mo2Instance
     /// <summary>The ModOrganizer.ini that Settings' "MO2 instance" means: the file itself or the folder it's in (null: neither).</summary>
     public static string? FindIni(string? entered)
     {
-        if (entered?.Trim().Trim('"').Trim() is not { Length: > 0 } path) return null;
+        if (entered?.Trim().Trim('"').Trim() is not { Length: > 0 } path) return null; // expected: nothing entered
         var ini = Directory.Exists(path) ? Path.Combine(path, "ModOrganizer.ini") : path;
         return Path.GetFileName(ini).Equals("ModOrganizer.ini", StringComparison.OrdinalIgnoreCase) && File.Exists(ini) ? ini : null;
     }
@@ -59,7 +59,7 @@ public sealed class Mo2Instance
 
     private static string? ExpandPath(string? raw, string baseDir, string iniDir)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (string.IsNullOrWhiteSpace(raw)) return null; // expected: the ini doesn't set it
         var value = raw.Replace("%BASE_DIR%", baseDir, StringComparison.OrdinalIgnoreCase)
                        .Replace('/', '\\');
         return Path.GetFullPath(Path.IsPathRooted(value) ? value : Path.Combine(iniDir, value));

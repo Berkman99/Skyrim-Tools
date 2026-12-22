@@ -69,6 +69,7 @@ public sealed partial class SummaryGroup(string name, IReadOnlyList<NpcRowViewMo
 {
     public string Name { get; } = name;
     public int Count => rows.Count;
+    internal IReadOnlyList<NpcRowViewModel> Rows => rows;
     public string Header => $"{Name} · {(Count == 1 ? NamText.Get("Summary / 1 NPC") : NamText.Get("Summary / NPCs", ("count", Count.ToString("N0"))))}";
 
     /// <summary>The NPCs' cards, made the first time the line is opened.</summary>
@@ -395,21 +396,25 @@ public partial class BuildViewModel : ObservableObject
         chooser.Rows.Where(r => chooser.CanSaveFace(r) && r.IsSet).Select(r => r.Entry.FormKey).ToHashSet();
 
     /// <summary>The line above Save.</summary>
-    private void ShowMessage(string message) => SavedMessage = message;
+    private void ShowMessage(string message) => LiveText.Set(this, "SavedMessage", () => SavedMessage = message);
 
     [RelayCommand(CanExecute = nameof(CanSave))]
     private async Task SaveAsync()
     {
         var setup = _main.Setup;
         var chooser = _main.Chooser;
-        if (setup == null || chooser == null || _main.Index == null || chooser.OnlinePicks().Count > 0 || chooser.MissingPicks().Count > 0) return;
+        if (setup == null || chooser == null || _main.Index == null || chooser.OnlinePicks().Count > 0 || chooser.MissingPicks().Count > 0)
+        {
+            NamLog.Write($"Save did nothing: {(setup == null || chooser == null || _main.Index == null ? "nothing is loaded" : $"{chooser.OnlinePicks().Count} picks aren't installed, {chooser.MissingPicks().Count} are missing")}.");
+            return;
+        }
 
         chooser.SaveChoices();
         NamLog.Run("Save started");
         SetupLog.Settings(_main.Settings);
         SetupLog.ModList(setup);
         IsSaving = true;
-        SavedMessage = "";
+        ShowMessage("");
         JustSaved = false;
         LiveText.Set(this, "ProgressText", () => ProgressText = NamText.Get("Summary · Save / Looking for add-ons"));
         try
@@ -459,7 +464,11 @@ public partial class BuildViewModel : ObservableObject
                 foreach (var why in Grouped(report.Warnings.Where(w => w.StartsWith("Asking whether", StringComparison.Ordinal)))) NamLog.Write("Save: " + why);
                 LiveText.Set(this, "ProgressText", () => ProgressText = "");
                 var window = new AddOnsWindow(report.Questions, selections.AddOns) { Owner = Application.Current.MainWindow };
-                if (window.ShowDialog() != true) return;
+                if (window.ShowDialog() != true)
+                {
+                    NamLog.Write("Save stopped: the add-ons window was closed without an answer.");
+                    return;
+                }
                 var shown = report.Questions.SelectMany(g => g.AddOns.Select(a => AddOnScan.Key(g.FaceMod, a))).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 selections.AddOns.RemoveAll(shown.Contains);
                 selections.AddOns.AddRange(window.Ticked);
@@ -480,6 +489,11 @@ public partial class BuildViewModel : ObservableObject
                          $"{report.FilesServed} files served, {report.FormsMade} forms made.");
             foreach (var warning in Grouped(report.Warnings.Where(w => !w.StartsWith("Asking whether", StringComparison.Ordinal)))) NamLog.Write("Save warning: " + warning);
             NamLog.Write("Save took " + string.Join(", ", report.Timings.Select(t => $"{t.Step} {t.Seconds:0.00} s")) + $" (meshes read {report.MeshesRead}, remembered {report.MeshesReused})");
+
+            // An original you picked that the game shows anyway needs no line in the list.
+            var shownAlready = index.Npcs.Where(n => !choices.ContainsKey(n.FormKey) && n.DefaultLook == null).Select(n => n.FormKey);
+            MatchChecks.Saved(Path.Combine(PicksProfiles.FolderOf(_main.Settings.PicksProfileInUse?.Id), PicksWriter.ListFile),
+                yours.Except(shownAlready).ToList(), report.Warnings);
 
             _selections.SavedPicks = PicksText();
             OnPropertyChanged(nameof(HasAddOnAnswers));

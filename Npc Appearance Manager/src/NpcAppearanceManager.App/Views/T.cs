@@ -113,6 +113,40 @@ public sealed class TextVersion : INotifyPropertyChanged
 }
 
 /// <summary>
+/// The texts NAM shows about what it's doing or couldn't do, for NAM.log: each different one once until a setup is read again
+/// (a count going up is the same text). Every text NAM keeps goes through <see cref="LiveText.Set"/>, so a new one is in by itself.
+/// </summary>
+public static class ShownLog
+{
+    // Only how far it is: NAM.log has these steps with their times.
+    private static readonly HashSet<string> Progress = ["ProgressText", "PictureProgress", "UpdatingText"];
+    private static readonly HashSet<string> Shown = new(StringComparer.Ordinal);
+    private static readonly Dictionary<(Type, string), System.Reflection.PropertyInfo?> Texts = [];
+
+    public static void StartOver()
+    {
+        lock (Shown) Shown.Clear();
+    }
+
+    internal static void Note(object owner, string slot)
+    {
+        if (Progress.Contains(slot)) return;
+        System.Reflection.PropertyInfo? property;
+        lock (Shown)
+            if (!Texts.TryGetValue((owner.GetType(), slot), out property))
+                Texts[(owner.GetType(), slot)] = property = owner.GetType().GetProperty(slot) is { CanRead: true } p && p.PropertyType == typeof(string) ? p : null;
+        var text = property != null ? property.GetValue(owner) as string
+            : owner is FrameworkElement window && window.FindName(slot) is System.Windows.Controls.TextBlock block ? block.Text : null;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var same = string.Concat(slot, "\n", string.Concat(text.Where(c => !char.IsDigit(c) && c is not (',' or '.'))));
+        lock (Shown) if (!Shown.Add(same)) return;
+        Core.Logging.NamLog.Write($"NAM shows ({slot}): {OneLine(text)}");
+    }
+
+    internal static string OneLine(string text) => text.ReplaceLineEndings(" / ");
+}
+
+/// <summary>
 /// A text NAM keeps (a status line, a window's heading): <see cref="Set"/> shows it now and again, with the new
 /// wording, each time "NAM text.nam" is saved.
 /// </summary>
@@ -130,6 +164,7 @@ public static class LiveText
     public static void Set(object owner, string slot, Action show)
     {
         show();
+        ShownLog.Note(owner, slot);
         lock (Owners) Owners.GetOrCreateValue(owner)[slot] = show;
     }
 

@@ -16,6 +16,7 @@ public partial class MainWindow : Window
         RestorePlacement();
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
         Loaded += async (_, _) => await vm.InitializeAsync();
+        Activated += (_, _) => vm.CheckModsSoon();
         SizeChanged += (_, _) => RememberPlacement();
         LocationChanged += (_, _) => RememberPlacement();
         StateChanged += (_, _) => RememberPlacement();

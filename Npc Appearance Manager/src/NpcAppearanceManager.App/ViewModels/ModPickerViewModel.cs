@@ -126,10 +126,16 @@ public partial class ModPickerViewModel : ObservableObject
         (!(HideEnabled && !m.IsDisabled) && !(HideDisabled && m.IsDisabled) && !(HidePluginless && m.IsPluginless) &&
          (SearchText.Length == 0 || m.Name.Contains(SearchText, StringComparison.CurrentCultureIgnoreCase))));
 
-    partial void OnSearchTextChanged(string value) => ModsView.Refresh();
-    partial void OnHideEnabledChanged(bool value) => ModsView.Refresh();
-    partial void OnHideDisabledChanged(bool value) => ModsView.Refresh();
-    partial void OnHidePluginlessChanged(bool value) => ModsView.Refresh();
+    partial void OnSearchTextChanged(string value) => RefreshList();
+    partial void OnHideEnabledChanged(bool value) => RefreshList();
+    partial void OnHideDisabledChanged(bool value) => RefreshList();
+    partial void OnHidePluginlessChanged(bool value) => RefreshList();
+
+    private void RefreshList()
+    {
+        ModsView.Refresh();
+        _main.CheckScreenSoon();
+    }
 
     partial void OnPictureSizeChanged(double value)
     {
@@ -179,6 +185,7 @@ public partial class ModPickerViewModel : ObservableObject
 
     private void OnTogglesChanged()
     {
+        _main.CheckScreenSoon();
         foreach (var mod in Mods) mod.Toggle = _chooser.ToggleOf(mod.Name);
         FillLoadOrder();
     }
@@ -216,7 +223,11 @@ public partial class ModPickerViewModel : ObservableObject
             }
         }
         FillLines();
+        _main.CheckScreenSoon();
     }
+
+    /// <summary>The selected mod's faces (null: several mods are selected, so none show).</summary>
+    internal IReadOnlyList<LookTileViewModel>? Faces => _selectedMods.Count > 1 || _tileLoading == null ? null : _tiles;
 
     /// <summary>The face area's width fits <paramref name="columns"/> faces a line.</summary>
     public void SetColumns(int columns)

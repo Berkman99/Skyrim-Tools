@@ -26,7 +26,19 @@ public sealed class FaceFinderCatalog
 {
     public DateTime DownloadedAt { get; init; }
     public required List<FaceFinderMod> Mods { get; init; }
-    public required List<FaceFinderFace> Faces { get; init; }
+    public required List<FaceFinderFace> Faces
+    {
+        get;
+        init
+        {
+            field = value;
+            // Two mods with one name ("Lydia Replacer"): each one's pictures get their own folder.
+            var shared = value.DistinctBy(f => f.ModId).GroupBy(m => MugshotService.SafeFolder(m.ModName), StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.Select(m => m.ModId).ToHashSet()).Where(ids => ids.Count > 1).SelectMany(ids => ids).ToHashSet();
+            if (shared.Count > 0)
+                foreach (var face in value.Where(f => shared.Contains(f.ModId))) face.SharesName = true;
+        }
+    }
 
     private Dictionary<int, FaceFinderMod>? _modsById;
     private Dictionary<string, List<FaceFinderFace>>? _facesByNpc;
