@@ -1,4 +1,4 @@
-using Mutagen.Bethesda.Plugins;
+﻿using Mutagen.Bethesda.Plugins;
 using NpcAppearanceManager.Core.Environment;
 
 namespace NpcAppearanceManager.Core.Scanning;
@@ -47,8 +47,12 @@ public sealed class NpcLook
     /// <summary>The NPC whose record and face files the look is: <see cref="LookOf"/>, else <see cref="Npc"/>.</summary>
     public FormKey FaceNpc => LookOf ?? Npc;
 
-    /// <summary>The body SkyPatcher gives the NPC with the look, when it isn't the one on the look's record.</summary>
-    public FormKey? Skin { get; init; }
+    /// <summary>
+    /// What the mod's SkyPatcher files give the NPC on top of this look (its race, sex, body, height, weight, hair colour,
+    /// voice): picking the look gives the NPC those too, as SkyPatcher would. With <see cref="LookOf"/> the look is the
+    /// one SkyPatcher copies onto it.
+    /// </summary>
+    public SkyPatcher.Changes? SkyPatcher { get; init; }
 
     public string ModName => Source.Mod.Name;
     public bool IsFacesOnly => SourcePlugin == null;
@@ -59,6 +63,9 @@ public sealed class NpcEntry
     public required FormKey FormKey { get; init; }
     public string? EditorId { get; init; }
     public string? Name { get; init; }
+
+    /// <summary>The name NAM gives it when it has none of its own (in NAM text.nam's words as they are now).</summary>
+    public Func<string>? NameText { get; init; }
     public bool IsFemale { get; init; }
 
     /// <summary>A named character: the game marks it Unique (Lydia, Aela) and it has a name of its own. Bandits, guards and the like aren't.</summary>
@@ -85,6 +92,12 @@ public sealed class NpcEntry
     /// </summary>
     public NpcLook? OriginalPicture { get; init; }
 
+    /// <summary>
+    /// The mod whose SkyPatcher lines give this NPC a random look in game each time it spawns from a leveled list, over
+    /// whatever face it has (also a picked one): null when none does.
+    /// </summary>
+    public string? RandomLookBy { get; init; }
+
     /// <summary>The NPC's template is a leveled list: the game gives it one of several faces at random.</summary>
     public bool OriginalIsRandom { get; init; }
 
@@ -94,8 +107,14 @@ public sealed class NpcEntry
     /// <summary>The look the game shows right now (null: none of the looks, so the original). Picks start here.</summary>
     public NpcLook? DefaultLook { get; init; }
 
+    /// <summary>Why <see cref="DefaultLook"/> is the face the game shows (for NAM.log).</summary>
+    public string? DefaultLookWhy { get; init; }
+
     /// <summary>Not in the game (its mod isn't installed or is off): only a face to copy onto NPCs that are.</summary>
     public bool OnlyToCopy { get; init; }
+
+    /// <summary>Added by a mod that isn't installed at all: kept in the list (as NAM last saw it) because you set something for it.</summary>
+    public bool NotInstalled { get; init; }
 
     /// <summary>Added by a mod that's installed but disabled ("Hide disabled" hides it; it's in the game once the mod is on).</summary>
     public bool FromDisabledMod { get; init; }
@@ -103,7 +122,7 @@ public sealed class NpcEntry
     /// <summary>The original is one of the loaded looks (the NPC's own mod has a face for it).</summary>
     public bool OriginalIsLook => Original != null && Looks.Contains(Original);
 
-    public string DisplayName => !string.IsNullOrWhiteSpace(Name) ? Name! : EditorId ?? FormKey.ToString();
+    public string DisplayName => !string.IsNullOrWhiteSpace(Name) ? Name! : NameText?.Invoke() ?? EditorId ?? FormKey.ToString();
 
     public override string ToString() => DisplayName;
 }
@@ -144,6 +163,9 @@ public sealed class ScanReport
 
     /// <summary>NPCs whose record couldn't be read.</summary>
     public int Unreadable { get; set; }
+
+    /// <summary>A mod's face that isn't listed for its NPC, and why (for NAM.log).</summary>
+    public List<(string Mod, string Why, Mutagen.Bethesda.Plugins.FormKey Npc)> LeftOut { get; } = [];
 
     /// <summary>NPCs that aren't in the game (their plugin is off or missing), listed only as faces to copy, or not at all.</summary>
     public int NotInGame { get; set; }

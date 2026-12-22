@@ -28,7 +28,9 @@ public sealed class MugshotService
 
     private readonly AppSettings _settings;
 
-    public IMugshotGenerator? Generator { get; set; }
+    /// <summary>Set each time the mods are read: a render that failed can work with them as they are now, so it's tried again.</summary>
+    public IMugshotGenerator? Generator { get => _generator; set { _generator = value; _failedRenders.Clear(); } }
+    private IMugshotGenerator? _generator;
 
     public MugshotService(AppSettings settings)
     {
@@ -38,8 +40,11 @@ public sealed class MugshotService
         {
             var old = Path.Combine(AppSettings.CacheFolder, "Generated");
             if (Directory.Exists(old)) Directory.Delete(old, true);
+            // The list older versions kept of renders that failed, which were then never tried again.
+            foreach (var kind in Enum.GetNames<MugshotGeneratorKind>())
+                if (Path.Combine(AppSettings.CacheFolder, "Generated pictures", kind, "failed.txt") is var failed && File.Exists(failed)) File.Delete(failed);
         }
-        catch { }
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure); }
     }
 
     /// <summary>Each renderer keeps its own pictures, so switching renderer never shows the other one's.</summary>
@@ -58,63 +63,26 @@ public sealed class MugshotService
     /// </summary>
     public void ClearGenerated()
     {
-        FailedRenders.Clear(); // they're tried again too (the list is a file in the folder deleted below)
+        _failedRenders.Clear(); // they're tried again too
         if (!Directory.Exists(GeneratedFolder)) return;
         // A picture still being made can add or hold a file while this runs, so files are deleted one by one and
         // anything in use or already gone is skipped instead of stopping everything.
         foreach (var file in Directory.EnumerateFiles(GeneratedFolder, "*", SearchOption.AllDirectories).ToList())
         {
             try { File.Delete(file); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException failure) { Core.Logging.NamLog.Failed(failure); }
+            catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
         }
         try { Directory.Delete(GeneratedFolder, true); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (IOException failure) { Core.Logging.NamLog.Failed(failure); }
+        catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
     }
 
-    // Renders that produced no picture, kept in "failed.txt" in the renderer's folder so they aren't tried on every
-    // launch. "Generate pictures again" deletes that folder, so they're tried again then.
-    private ConcurrentDictionary<string, bool>? _failedRenders;
-    private MugshotGeneratorKind _failedRendersFor;
-    private string FailedRendersFile => Path.Combine(GeneratedFolder, "failed.txt");
-
-    private ConcurrentDictionary<string, bool> FailedRenders
-    {
-        get
-        {
-            if (_failedRenders != null && _failedRendersFor == _settings.Generator) return _failedRenders;
-            var set = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-            try
-            {
-                if (File.Exists(FailedRendersFile))
-                    foreach (var line in File.ReadAllLines(FailedRendersFile)) set.TryAdd(line, true);
-            }
-            catch (IOException) { }
-            _failedRendersFor = _settings.Generator;
-            return _failedRenders = set;
-        }
-    }
+    // Renders that produced no picture, so they aren't tried each time their tile shows. Never kept for the next launch: a
+    // new version of NAM or a change to the mods can make them work.
+    private readonly ConcurrentDictionary<string, bool> _failedRenders = new(StringComparer.OrdinalIgnoreCase);
 
     private static string FailKey(string modName, FormKey npc) => $"{modName}|{npc}";
-
-    private readonly object _failedFileLock = new();
-
-    private void RememberFailedRender(string modName, FormKey npc)
-    {
-        var key = FailKey(modName, npc);
-        if (!FailedRenders.TryAdd(key, true)) return;
-        lock (_failedFileLock)
-        {
-            try
-            {
-                Directory.CreateDirectory(GeneratedFolder);
-                File.AppendAllText(FailedRendersFile, key + System.Environment.NewLine);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-    }
 
     private string FolderNameFor(string modName) => _settings.MugshotFolderLinks.GetValueOrDefault(modName) ?? modName;
 
@@ -133,7 +101,7 @@ public sealed class MugshotService
         if (_folders?.Root != root)
         {
             try { _folders = (root, Directory.GetDirectories(root).Select(Path.GetFileName).OfType<string>().Order().ToArray()); }
-            catch { return result; }
+            catch (Exception failure) { Core.Logging.NamLog.Failed(failure); return result; }
         }
         foreach (var folder in _folders.Value.Folders)
             if (FindImage(Path.Combine(root, RelativeImageBase(folder, npc))) is { } picture)
@@ -163,12 +131,12 @@ public sealed class MugshotService
 
     /// <summary>
     /// The look has a picture already, or never gets rendered: a mugshot, a FaceFinder face, one rendered before,
-    /// or a render that failed before (tried again only after "Generate pictures again"). Quick.
+    /// or a render that failed since the mods were read. Quick.
     /// </summary>
     public bool HasPicture(string modName, NpcLook? look, FormKey npc) =>
         modName == OriginalLookName || FindMugshot(modName, npc) != null ||
         (_settings.UseFaceFinder && FindFaceFinderFace(modName, look, npc) != null) ||
-        FindGenerated(modName, npc) != null || FailedRenders.ContainsKey(FailKey(modName, npc));
+        FindGenerated(modName, npc) != null || _failedRenders.ContainsKey(FailKey(modName, npc));
 
     /// <summary>
     /// A FaceFinder picture not saved yet is its web address: the tile that shows it downloads and saves it
@@ -228,7 +196,7 @@ public sealed class MugshotService
     /// <summary>
     /// The picture for a look, in this order: your mugshots folder, FaceFinder (a saved picture, or the web address
     /// of one not saved yet), a picture rendered before, or a new render. A look FaceFinder has a face for is never
-    /// rendered, and a render that failed isn't tried again until "Generate pictures again". With <paramref name="render"/>
+    /// rendered, and a render that failed isn't tried again until the mods are read again. With <paramref name="render"/>
     /// off (e.g. while FaceFinder's list is still loading), nothing new is rendered.
     /// </summary>
     public async Task<string?> GetAsync(string modName, NpcLook? look, FormKey npc, CancellationToken ct, bool render = true)
@@ -238,7 +206,7 @@ public sealed class MugshotService
         if (_settings.UseFaceFinder && FindFaceFinderFace(modName, look, npc) is { } face) return FaceFinderPicture(face);
         if (FindGenerated(modName, npc) is { } generated) return generated;
 
-        if (render && look != null && Generator != null && _settings.Generator != MugshotGeneratorKind.Off && !FailedRenders.ContainsKey(FailKey(modName, npc)))
+        if (render && look != null && Generator != null && _settings.Generator != MugshotGeneratorKind.Off && !_failedRenders.ContainsKey(FailKey(modName, npc)))
         {
             var output = Path.Combine(GeneratedFolder, RelativeImageBase(Safe(modName), npc)) + ".png";
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -249,7 +217,7 @@ public sealed class MugshotService
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { Logging.NamLog.Repeated("Mugshot maker failed", $"{Generator.Name} failed for {npc} ({modName}): {ex}"); }
-            RememberFailedRender(modName, npc);
+            _failedRenders[FailKey(modName, npc)] = true;
         }
         return null;
     }
@@ -302,8 +270,8 @@ public sealed class MugshotService
             File.Move(tmp, path, overwrite: true);
             return true;
         }
-        catch (IOException) { return File.Exists(path); }
-        catch (UnauthorizedAccessException) { return false; }
+        catch (IOException failure) { Core.Logging.NamLog.Failed(failure); return File.Exists(path); }
+        catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); return false; }
     }
 
     /// <summary>How many FaceFinder pictures are saved, and their size.</summary>
@@ -314,7 +282,7 @@ public sealed class MugshotService
             foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
             {
                 files++;
-                try { bytes += new FileInfo(file).Length; } catch (IOException) { }
+                try { bytes += new FileInfo(file).Length; } catch (IOException failure) { Core.Logging.NamLog.Failed(failure); }
             }
         return (files, bytes);
     }
@@ -327,8 +295,8 @@ public sealed class MugshotService
         {
             if (FaceFinderPicturePath(face) is not { } path || !File.Exists(path)) continue;
             try { File.Delete(path); deleted++; }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException failure) { Core.Logging.NamLog.Failed(failure); }
+            catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
         }
         return deleted;
     }
@@ -339,8 +307,8 @@ public sealed class MugshotService
         foreach (var dir in SavedFaceFinderFolders())
         {
             try { Directory.Delete(dir, true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException failure) { Core.Logging.NamLog.Failed(failure); }
+            catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
         }
     }
 
@@ -350,8 +318,8 @@ public sealed class MugshotService
         var root = FaceFinderPictureFolder;
         if (!Directory.Exists(root)) return [];
         try { return Directory.GetDirectories(@"\\?\" + Path.GetFullPath(root)); }
-        catch (IOException) { return []; }
-        catch (UnauthorizedAccessException) { return []; }
+        catch (IOException failure) { Core.Logging.NamLog.Failed(failure); return []; }
+        catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); return []; }
     }
 
     private static string? FindImage(string pathWithoutExtension)

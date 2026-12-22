@@ -19,6 +19,12 @@ internal static class NifCache
         public string[]? Files { get; set; }
         public bool HasTint { get; set; }
         public int? Tint { get; set; }
+        public bool HasHeadSkin { get; set; }
+        public string[]? HeadSkin { get; set; } // with wrinkle maps (before they stopped counting as skin): no longer read
+        public bool HasSkinFiles { get; set; }
+        public string[]? SkinFiles { get; set; }
+        public Dictionary<string, bool>? Layouts { get; set; }
+        public Dictionary<string, int>? ShapeTints { get; set; }
     }
 
     private static readonly object Lock = new();
@@ -47,7 +53,7 @@ internal static class NifCache
                         ? new Dictionary<string, Entry>(loaded, StringComparer.OrdinalIgnoreCase)
                         : new(StringComparer.OrdinalIgnoreCase);
             }
-            catch (Exception) { _entries = new(StringComparer.OrdinalIgnoreCase); } // a broken file: everything is read again
+            catch (Exception failure) { Core.Logging.NamLog.Failed(failure); _entries = new(StringComparer.OrdinalIgnoreCase); } // a broken file: everything is read again
         }
     }
 
@@ -64,8 +70,8 @@ internal static class NifCache
                 File.Move(temp, _loadedFrom, overwrite: true);
                 _changed = false;
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException failure) { Core.Logging.NamLog.Failed(failure); }
+            catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
         }
     }
 
@@ -83,6 +89,29 @@ internal static class NifCache
     public static System.Drawing.Color? HairTint(PicksWriter.Source nif) =>
         Get(nif, e => e.HasTint, e => e.Tint is { } argb ? System.Drawing.Color.FromArgb(argb) : (System.Drawing.Color?)null,
             (e, path) => { e.Tint = FaceMeshParts.HairTint(path)?.ToArgb(); e.HasTint = true; });
+
+    /// <summary>The hair colour each hair-tinted shape is drawn with (shape -> colour; empty: none, or it can't be read).</summary>
+    public static Dictionary<string, System.Drawing.Color> ShapeHairTints(PicksWriter.Source nif) =>
+        Get(nif, e => e.ShapeTints != null, e => e.ShapeTints!.ToDictionary(t => t.Key, t => System.Drawing.Color.FromArgb(t.Value), StringComparer.OrdinalIgnoreCase),
+            (e, path) => e.ShapeTints = FaceMeshParts.ShapeHairTints(path)?.ToDictionary(t => t.Key, t => t.Value.ToArgb(), StringComparer.OrdinalIgnoreCase) ?? [])
+        ?? new Dictionary<string, System.Drawing.Color>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The skin files on the mesh's head (null: it has no head with a face tint, or can't be read).</summary>
+    public static string[]? HeadSkin(PicksWriter.Source nif, Func<string, string[]?> read) =>
+        Get(nif, e => e.HasSkinFiles, e => e.SkinFiles, (e, path) => { e.SkinFiles = read(path); e.HasSkinFiles = true; });
+
+    /// <summary>Whether the mesh's head lays its skin out as the game head <paramref name="gameHead"/> does.</summary>
+    public static bool Layout(PicksWriter.Source nif, PicksWriter.Source gameHead, string rule, Func<string, bool> read)
+    {
+        // Answers are kept under the rule that gave them: a changed comparison works each one out again.
+        var game = KeyOf(gameHead) is { } head ? head + "|" + rule : null;
+        if (game == null) return false;
+        return Get(nif, e => e.Layouts?.ContainsKey(game) == true, e => e.Layouts![game],
+            (e, path) => (e.Layouts ??= new(StringComparer.OrdinalIgnoreCase))[game] = read(path));
+    }
+
+    /// <summary>A name for the mesh as it is now, the same every Save until it changes (null: no such file).</summary>
+    public static string? Stamp(PicksWriter.Source nif) => KeyOf(nif);
 
     private static T? Get<T>(PicksWriter.Source nif, Func<Entry, bool> has, Func<Entry, T?> value, Action<Entry, string> read)
     {
@@ -109,6 +138,10 @@ internal static class NifCache
                     if (entry.HasShapes) { known.Shapes = entry.Shapes; known.HasShapes = true; }
                     if (entry.Files != null) known.Files = entry.Files;
                     if (entry.HasTint) { known.Tint = entry.Tint; known.HasTint = true; }
+                    if (entry.HasSkinFiles) { known.SkinFiles = entry.SkinFiles; known.HasSkinFiles = true; }
+                    if (entry.ShapeTints != null) known.ShapeTints = entry.ShapeTints;
+                    if (entry.Layouts != null)
+                        foreach (var (head, same) in entry.Layouts) (known.Layouts ??= new(StringComparer.OrdinalIgnoreCase))[head] = same;
                     entry = known;
                 }
                 else _entries[key] = entry;
@@ -139,7 +172,7 @@ internal static class NifCache
             }
             return stamp == null ? null : $"{nif.Archive}|{stamp}|{nif.Entry}";
         }
-        catch (IOException) { return null; }
-        catch (UnauthorizedAccessException) { return null; }
+        catch (IOException failure) { Core.Logging.NamLog.Failed(failure); return null; }
+        catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); return null; }
     }
 }

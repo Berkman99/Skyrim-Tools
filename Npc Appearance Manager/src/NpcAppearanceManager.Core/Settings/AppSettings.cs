@@ -3,6 +3,17 @@ using System.Text.Json.Serialization;
 
 namespace NpcAppearanceManager.Core.Settings;
 
+/// <summary>"Use own skin": what Save found for one face.</summary>
+public enum OwnSkinFit
+{
+    /// <summary>Your skin fits it and changes it: its mod is listed in Settings.</summary>
+    Fits,
+    /// <summary>A head of its mod's own, laid out differently from the game's (COTR-style): its whole mod is left out of the list.</summary>
+    OwnHead,
+    /// <summary>Not for it otherwise (Khajiit and Argonians, a race NAM can't read, or a face that already uses your skin).</summary>
+    Other,
+}
+
 public enum MugshotGeneratorKind
 {
     Off,
@@ -15,6 +26,19 @@ public sealed class FaceCopy
 {
     public string From { get; set; } = "";
     public string Face { get; set; } = "";
+}
+
+/// <summary>An NPC you set something for, as NAM last saw it: for when the mod that adds it isn't installed.</summary>
+public sealed class KnownNpc
+{
+    public string Name { get; set; } = "";
+    /// <summary>The mod that adds the NPC, and its Nexus number.</summary>
+    public string Mod { get; set; } = "";
+    public int? NexusId { get; set; }
+    public string? EditorId { get; set; }
+    public bool IsFemale { get; set; }
+    public bool IsNamed { get; set; }
+    public string? Race { get; set; }
 }
 
 /// <summary>Choices made for one MO2 profile (or one game folder without MO2).</summary>
@@ -32,6 +56,12 @@ public sealed class ProfileSelections
     /// <summary>NPC FormKey text → the name you gave it (shown as "Original (New)", and its name in the game).</summary>
     public Dictionary<string, string> Names { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>NPC FormKey text → who the NPC is and which mod adds it, for the NPCs above (see <see cref="KnownNpc"/>).</summary>
+    public Dictionary<string, KnownNpc> KnownNpcs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Pick mods' "Use" and "Don't use" mods → their Nexus number, for a link when one isn't installed.</summary>
+    public Dictionary<string, int> KnownModIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// NPC keys are matched without regard to case: a plugin's name can come in different cases (skyrim.esm, Skyrim.esm), and
     /// the same NPC must keep its pick, copy and name whichever one NAM reads it as.
@@ -41,6 +71,8 @@ public sealed class ProfileSelections
         Choices = Rewrap(Choices);
         Copies = Rewrap(Copies);
         Names = Rewrap(Names);
+        KnownNpcs = Rewrap(KnownNpcs);
+        OwnSkinChecked = Rewrap(OwnSkinChecked);
     }
 
     private static Dictionary<string, T> Rewrap<T>(Dictionary<string, T> source)
@@ -69,11 +101,26 @@ public sealed class ProfileSelections
     /// <summary>The asked ones that looked like another face mod's face ("Probably not an add-on"), for Summary's "Add-ons".</summary>
     public List<string> AddOnsLikelyNot { get; set; } = [];
 
+    /// <summary>
+    /// "Use own skin" (Settings): the face mods you ticked, whose NPCs get your skin. Kept when a mod leaves the list
+    /// (you stop using it, or uninstall it), for when it's back.
+    /// </summary>
+    public List<string> OwnSkinMods { get; set; } = [];
+
+    /// <summary>"Use own skin": which way of telling a fit <see cref="OwnSkinChecked"/> was found with (see OwnSkinCheck.Rule).</summary>
+    public int OwnSkinRule { get; set; }
+
+    /// <summary>"Use own skin": what NAM found for each face ("mod|NPC"), under <see cref="OwnSkinRule"/>; Settings lists a face mod only from these.</summary>
+    public Dictionary<string, OwnSkinFit> OwnSkinChecked { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Faces you saved as favorites, newest first: the NPC (FormKey text) and which of its faces (a pick key).</summary>
     public List<FaceCopy> Favorites { get; set; } = [];
 
     /// <summary>Pick mods' teal mods ("Use for its NPCs"), in the order you dragged them: a later one wins.</summary>
     public List<string> UseMods { get; set; } = [];
+
+    /// <summary>Every mod that was teal in Pick mods, in Loadorder order: the teal ones, and each one turned off where it was.</summary>
+    public List<string> UseOrderKept { get; set; } = [];
 
     /// <summary>The mod selected last in Pick mods.</summary>
     public string? LastPickedMod { get; set; }
@@ -184,6 +231,15 @@ public sealed class AppSettings
     /// <summary>"Render all NPCs": renders every missing mugshot in the background, not just the NPC you open.</summary>
     public bool RenderAllNpcs { get; set; }
 
+    /// <summary>
+    /// The old "Use own skin" checkbox (on for every face mod at once). Read once: with it on, every face mod in Settings'
+    /// "Use own skin" list starts ticked (<see cref="ProfileSelections.OwnSkinMods"/>), then it's turned off.
+    /// </summary>
+    public bool UseOwnSkin { get; set; }
+
+    /// <summary>"Exclude height": picked NPCs keep the height they have in the game instead of their face mod's.</summary>
+    public bool ExcludeHeight { get; set; }
+
     /// <summary>Mod name → folder name inside the mugshots folder, when they differ.</summary>
     public Dictionary<string, string> MugshotFolderLinks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -241,10 +297,9 @@ public sealed class AppSettings
                 }
             }
         }
-        catch
-        {
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure);
             // A damaged settings file shouldn't stop the program; start fresh and keep a copy of the old one.
-            try { File.Copy(FilePath, FilePath + ".broken", true); } catch { }
+            try { File.Copy(FilePath, FilePath + ".broken", true); } catch (Exception copyFailure) { Core.Logging.NamLog.Failed(copyFailure); }
         }
         return new AppSettings();
     }

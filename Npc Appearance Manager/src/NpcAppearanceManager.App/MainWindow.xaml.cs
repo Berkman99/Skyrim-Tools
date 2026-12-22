@@ -63,6 +63,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        HangWatch.Closing();
         _vm.Shutdown();
         base.OnClosing(e);
     }

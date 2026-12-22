@@ -64,7 +64,7 @@ public sealed class PortraitCreatorGenerator : IMugshotGenerator
             try { await process.WaitForExitAsync(ct); }
             catch (OperationCanceledException)
             {
-                try { process.Kill(true); } catch { }
+                try { process.Kill(true); } catch (Exception failure) { Core.Logging.NamLog.Failed(failure); }
                 throw;
             }
             return process.ExitCode == 0 && File.Exists(outputPng);

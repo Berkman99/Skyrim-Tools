@@ -18,6 +18,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Every text NAM shows (see Text/NamText.cs): NAM's own copy, built in. -->
+    <EmbeddedResource Include="..\..\NAM text.nam" LogicalName="NAM text.nam" Link="Text\NAM text.nam" />
+    <EmbeddedResource Include="Text\NAM text keys.txt" LogicalName="NAM text keys.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="NpcAppearanceManager.Tests" />
   </ItemGroup>
 

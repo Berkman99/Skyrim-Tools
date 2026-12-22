@@ -5,11 +5,14 @@ using Microsoft.Win32;
 using NpcAppearanceManager.Core.Environment;
 using NpcAppearanceManager.Core.Mugshots;
 using NpcAppearanceManager.Core.Settings;
+using NpcAppearanceManager.Core.Text;
+using NpcAppearanceManager.App.Views;
 
 namespace NpcAppearanceManager.App.ViewModels;
 
-public sealed record GeneratorOption(MugshotGeneratorKind Kind, string Label)
+public sealed record GeneratorOption(MugshotGeneratorKind Kind, Func<string> Text)
 {
+    public string Label => Text();
     public override string ToString() => Label; // what the closed dropdown shows
 }
 
@@ -27,7 +30,7 @@ public partial class SettingsViewModel : ObservableObject
     public bool UsesOwnMugshotsFolder => !string.IsNullOrWhiteSpace(_main.Settings.MugshotsFolder);
 
     /// <summary>Under the box, when the folder you picked is gone.</summary>
-    public string? MugshotsFolderNote => _main.Settings.MugshotsFolderMissing ? "Folder not found, using the default." : null;
+    public string? MugshotsFolderNote => _main.Settings.MugshotsFolderMissing ? NamText.Get("Settings · Mugshots / Mugshots folder gone") : null;
 
     private void RefreshMugshotsFolder()
     {
@@ -40,6 +43,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _downloadAllFaceFinder;
     [ObservableProperty] private bool _hideNotInstalled;
     [ObservableProperty] private bool _renderAllNpcs;
+    [ObservableProperty] private bool _excludeHeight;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RendererOn))]
     private GeneratorOption _generator;
@@ -49,9 +53,9 @@ public partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<GeneratorOption> GeneratorOptions { get; } =
     [
-        new(MugshotGeneratorKind.Off, "Off"),
-        new(MugshotGeneratorKind.InternalRenderer, "Internal renderer (GPU)"),
-        new(MugshotGeneratorKind.PortraitCreator, "Portrait Creator"),
+        new(MugshotGeneratorKind.Off, () => NamText.Get("Settings · Mugshots / Renderer: off")),
+        new(MugshotGeneratorKind.InternalRenderer, () => NamText.Get("Settings · Mugshots / Renderer: internal")),
+        new(MugshotGeneratorKind.PortraitCreator, () => NamText.Get("Settings · Mugshots / Renderer: Portrait Creator")),
     ];
 
     public MainViewModel Main => _main;
@@ -62,9 +66,9 @@ public partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<ManagerOption> ManagerOptions { get; } =
     [
-        new(ModManager.Mo2, "Mod Organizer 2"),
-        new(ModManager.Vortex, "Vortex"),
-        new(ModManager.None, "No manager"),
+        new(ModManager.Mo2, () => NamText.Get("Settings · Setup / Manager: MO2")),
+        new(ModManager.Vortex, () => NamText.Get("Settings · Setup / Manager: Vortex")),
+        new(ModManager.None, () => NamText.Get("Settings · Setup / Manager: none")),
     ];
 
     [ObservableProperty]
@@ -131,6 +135,36 @@ public partial class SettingsViewModel : ObservableObject
         _main.Chooser?.RestartPictureJob();
     }
 
+    /// <summary>"Use own skin": the face mods it can be for, each with your tick (applied by the next Save).</summary>
+    public ObservableCollection<OwnSkinModRow> OwnSkinMods { get; } = [];
+
+    public bool HasOwnSkinMods => OwnSkinMods.Count > 0;
+
+    public void RefreshOwnSkinMods()
+    {
+        OwnSkinMods.Clear();
+        var ticked = _main.Selections.OwnSkinMods;
+        foreach (var (mod, npcs) in _main.OwnSkinList())
+            OwnSkinMods.Add(new OwnSkinModRow(mod, npcs, ticked.Contains(mod, StringComparer.OrdinalIgnoreCase), OwnSkinTicked));
+        OnPropertyChanged(nameof(HasOwnSkinMods));
+    }
+
+    // Kept whether or not the mod stays in the list (you stop using it, or uninstall it), for when it's back.
+    private void OwnSkinTicked(string mod, bool ticked)
+    {
+        var mods = _main.Selections.OwnSkinMods;
+        mods.RemoveAll(m => string.Equals(m, mod, StringComparison.OrdinalIgnoreCase));
+        if (ticked) mods.Add(mod);
+        _main.SaveSettings();
+    }
+
+    partial void OnExcludeHeightChanged(bool value)
+    {
+        if (_refreshing) return;
+        _main.Settings.ExcludeHeight = value;
+        _main.SaveSettings();
+    }
+
     partial void OnMo2ProfileChanged(string? value) { Persist(); ReloadSoon(); }
     partial void OnGameFolderChanged(string? value) { Persist(); ReloadSoon(); }
 
@@ -195,6 +229,8 @@ public partial class SettingsViewModel : ObservableObject
         DownloadAllFaceFinder = s.DownloadAllFaceFinder;
         HideNotInstalled = s.HideNotInstalled;
         RenderAllNpcs = s.RenderAllNpcs;
+        RefreshOwnSkinMods();
+        ExcludeHeight = s.ExcludeHeight;
         Generator = GeneratorOptions.First(g => g.Kind == s.Generator);
         LoadProfiles();
         Mo2Profile = _main.Setup?.ProfileName ?? s.Mo2Profile ?? Profiles.FirstOrDefault();
@@ -221,7 +257,7 @@ public partial class SettingsViewModel : ObservableObject
             if (!string.IsNullOrWhiteSpace(Mo2IniPath) && File.Exists(Mo2IniPath))
                 foreach (var p in Mo2Instance.Load(Mo2IniPath).ListProfiles()) Profiles.Add(p);
         }
-        catch { /* unreadable ini: leave empty */ }
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure); /* unreadable ini: leave empty */ }
     }
 
     public IMugshotGenerator? CreateGenerator(GameSetup setup) => _main.Settings.Generator switch
@@ -244,20 +280,20 @@ public partial class SettingsViewModel : ObservableObject
         var owner = System.Windows.Application.Current.MainWindow!;
         if (files == 0)
         {
-            System.Windows.MessageBox.Show(owner, "No FaceFinder mugshots are saved on this PC.", AppSettings.AppName);
+            Views.Message.Show(owner, NamText.Get("Settings · pop-ups / No FaceFinder mugshots saved"), AppSettings.AppName);
             return;
         }
-        var answer = System.Windows.MessageBox.Show(owner,
-            $"Delete the {files:N0} FaceFinder mugshots saved on this PC ({bytes / 1024.0 / 1024:N0} MB)?\n\n" +
-            "They're downloaded again when you open an NPC" + (DownloadAllFaceFinder ? ", and \"Download all FaceFinder mugshots\" is switched off" : "") + ". " +
-            "Your mugshots folder and rendered mugshots aren't touched.",
+        var answer = Views.Message.Show(owner,
+            DownloadAllFaceFinder
+                ? NamText.Get("Settings · pop-ups / Delete FaceFinder mugshots, with Download all on", ("count", files.ToString("N0")), ("size", (bytes / 1024.0 / 1024).ToString("N0")))
+                : NamText.Get("Settings · pop-ups / Delete FaceFinder mugshots", ("count", files.ToString("N0")), ("size", (bytes / 1024.0 / 1024).ToString("N0"))),
             AppSettings.AppName, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
         if (answer != System.Windows.MessageBoxResult.Yes) return;
         DownloadAllFaceFinder = false; // otherwise it would start downloading them all again
         _main.StopDownloadAll();
         _main.Chooser?.StopPictures();
         _main.Mugshots.DeleteSavedFaceFinderPictures();
-        _main.FaceFinderPicturesStatus = "";
+        LiveText.Set(_main, "FaceFinderPicturesStatus", () => _main.FaceFinderPicturesStatus = "");
         _main.Chooser?.RestartPictures();
     }
 
@@ -269,21 +305,19 @@ public partial class SettingsViewModel : ObservableObject
         var count = _main.Mugshots.GeneratedCount;
         if (count == 0)
         {
-            System.Windows.MessageBox.Show(System.Windows.Application.Current.MainWindow!,
-                $"{Generator.Label} hasn't made any mugshots yet.", AppSettings.AppName);
+            Views.Message.Show(System.Windows.Application.Current.MainWindow!,
+                NamText.Get("Settings · pop-ups / Renderer made none", ("renderer", Generator.Label)), AppSettings.AppName);
             return;
         }
-        var answer = System.Windows.MessageBox.Show(System.Windows.Application.Current.MainWindow!,
-            $"Delete the {count:N0} mugshots {Generator.Label} made and make them again?\n\n" +
-            "Mugshots from your mugshots folder and FaceFinder aren't touched.",
+        var answer = Views.Message.Show(System.Windows.Application.Current.MainWindow!,
+            NamText.Get("Settings · pop-ups / Regenerate renders", ("count", count.ToString("N0")), ("renderer", Generator.Label)),
             AppSettings.AppName, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
         if (answer != System.Windows.MessageBoxResult.Yes) return;
         _main.Chooser?.StopPictures(); // don't make pictures while they're being deleted
         try { _main.Mugshots.ClearGenerated(); }
-        catch (Exception ex)
-        {
-            System.Windows.MessageBox.Show(System.Windows.Application.Current.MainWindow!,
-                "Couldn't delete all the mugshots: " + ex.Message, AppSettings.AppName);
+        catch (Exception ex) { Core.Logging.NamLog.Failed(ex);
+            Views.Message.Show(System.Windows.Application.Current.MainWindow!,
+                NamText.Get("Settings · pop-ups / Renders not deleted", ("error", ex.Message)), AppSettings.AppName);
         }
         _main.Chooser?.RestartPictures(); // makes whatever is missing again
 
@@ -292,14 +326,14 @@ public partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void BrowseMo2()
     {
-        var d = new OpenFileDialog { Title = "Pick ModOrganizer.ini", Filter = "ModOrganizer.ini|ModOrganizer.ini" };
+        var d = new OpenFileDialog { Title = ColorText.Plain(NamText.Get("Settings · pop-ups / Pick ModOrganizer.ini (window title)")), Filter = "ModOrganizer.ini|ModOrganizer.ini" };
         if (d.ShowDialog() == true) Mo2IniPath = d.FileName;
     }
 
     [RelayCommand]
     private void BrowseGame()
     {
-        var d = new OpenFolderDialog { Title = "Pick your Skyrim Special Edition folder (the one with SkyrimSE.exe)" };
+        var d = new OpenFolderDialog { Title = ColorText.Plain(NamText.Get("Settings · pop-ups / Pick Skyrim folder (window title)")) };
         if (d.ShowDialog() == true) GameFolder = d.FolderName;
     }
 
@@ -313,7 +347,7 @@ public partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task ChangeMugshotsAsync()
     {
-        var d = new OpenFolderDialog { Title = "Pick an empty folder for your mugshots" };
+        var d = new OpenFolderDialog { Title = ColorText.Plain(NamText.Get("Settings · pop-ups / Pick mugshots folder (window title)")) };
         if (d.ShowDialog() != true) return;
         await MoveMugshotsAsync(d.FolderName);
     }
@@ -325,8 +359,8 @@ public partial class SettingsViewModel : ObservableObject
     private async Task MoveMugshotsAsync(string? to)
     {
         var size = StorageLocation.Size(await Task.Run(() => StorageLocation.SizeOf(_main.Settings.EffectiveMugshotsFolder)));
-        var answer = System.Windows.MessageBox.Show(System.Windows.Application.Current.MainWindow!,
-            $"Move your mugshots ({size}) to {to ?? AppSettings.DefaultMugshotsFolder}?",
+        var answer = Views.Message.Show(System.Windows.Application.Current.MainWindow!,
+            NamText.Get("Settings · pop-ups / Move mugshots", ("size", size), ("folder", to ?? AppSettings.DefaultMugshotsFolder)),
             AppSettings.AppName, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
         if (answer != System.Windows.MessageBoxResult.Yes) return;
         await _main.MoveMugshotsAsync(to);
@@ -344,8 +378,8 @@ public partial class SettingsViewModel : ObservableObject
     private async Task ResetSavedFilesAsync()
     {
         var size = StorageLocation.Size(await Task.Run(() => StorageLocation.SizeOf(StorageLocation.Current)));
-        var answer = System.Windows.MessageBox.Show(System.Windows.Application.Current.MainWindow!,
-            $"Move NAM's saved files ({size}) back to {StorageLocation.DefaultFolder}? NAM starts again when it's done.",
+        var answer = Views.Message.Show(System.Windows.Application.Current.MainWindow!,
+            NamText.Get("Settings · pop-ups / Move saved files back", ("size", size), ("folder", StorageLocation.DefaultFolder)),
             AppSettings.AppName, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
         if (answer == System.Windows.MessageBoxResult.Yes) await _main.MoveSavedFilesAsync(StorageLocation.DefaultFolder);
     }
@@ -353,18 +387,29 @@ public partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task ChangeSavedFilesAsync()
     {
-        var d = new OpenFolderDialog { Title = "Pick an empty folder for NAM's saved files" };
+        var d = new OpenFolderDialog { Title = ColorText.Plain(NamText.Get("Settings · pop-ups / Pick saved files folder (window title)")) };
         if (d.ShowDialog() != true) return;
         var size = StorageLocation.Size(await Task.Run(() => StorageLocation.SizeOf(StorageLocation.Current)));
-        var answer = System.Windows.MessageBox.Show(System.Windows.Application.Current.MainWindow!,
-            $"Move NAM's saved files ({size}) to {d.FolderName}? NAM starts again when it's done.",
+        var answer = Views.Message.Show(System.Windows.Application.Current.MainWindow!,
+            NamText.Get("Settings · pop-ups / Move saved files", ("size", size), ("folder", d.FolderName)),
             AppSettings.AppName, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
         if (answer == System.Windows.MessageBoxResult.Yes) await _main.MoveSavedFilesAsync(d.FolderName);
     }
 }
 
-public sealed record ManagerOption(ModManager Kind, string Label)
+public sealed record ManagerOption(ModManager Kind, Func<string> Text)
 {
+    public string Label => Text();
     public override string ToString() => Label;
 }
 
+/// <summary>A face mod in Settings' "Use own skin" list: its name, how many of your NPCs it's for, and your tick.</summary>
+public partial class OwnSkinModRow(string mod, int npcs, bool ticked, Action<string, bool> changed) : ObservableObject
+{
+    public string Mod { get; } = mod;
+    public string NpcsText => npcs == 1 ? NamText.Get("Settings · Faces / Own skin: 1 NPC") : NamText.Get("Settings · Faces / Own skin: NPCs", ("count", npcs));
+
+    [ObservableProperty] private bool _isTicked = ticked;
+
+    partial void OnIsTickedChanged(bool value) => changed(Mod, value);
+}

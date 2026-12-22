@@ -36,8 +36,7 @@ public static class NifTextures
                 if (s != null && s.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)) result.Add(NormalizeDataPath(s));
             }
         }
-        catch
-        {
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure);
             // A broken or unusual .nif shouldn't stop Save; its files just aren't followed.
         }
         return result;
@@ -57,10 +56,10 @@ public static class NifTextures
                 src.CopyTo(dst);
             return Read(temp);
         }
-        catch (IOException) { return new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
+        catch (IOException failure) { Core.Logging.NamLog.Failed(failure); return new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
         finally
         {
-            try { File.Delete(temp); } catch (IOException) { }
+            try { File.Delete(temp); } catch (IOException failure) { Core.Logging.NamLog.Failed(failure); }
         }
     }
 
@@ -71,7 +70,7 @@ public static class NifTextures
     }
 
     /// <summary>A path relative to the Data folder, with backslashes ("C:\...\Data\meshes\x.nif" → "meshes\x.nif").</summary>
-    internal static string NormalizeDataPath(string path)
+    public static string NormalizeDataPath(string path)
     {
         var p = path.Replace('/', '\\').TrimStart('\\');
         var dataIdx = p.IndexOf(@"data\", StringComparison.OrdinalIgnoreCase);

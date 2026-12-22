@@ -1,3 +1,4 @@
+using NpcAppearanceManager.Core.Text;
 namespace NpcAppearanceManager.Core.Settings;
 
 /// <summary>Why NAM couldn't move its saved files. The message says what happened and that nothing was lost.</summary>
@@ -46,7 +47,7 @@ public static class StorageLocation
                 if (text.Length > 0 && Path.IsPathRooted(text)) return text;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex); }
         return DefaultFolder;
     }
 
@@ -88,9 +89,9 @@ public static class StorageLocation
     {
         if (Same(from, to)) return;
         if (Inside(to, from) || Inside(from, to))
-            throw new StorageMoveException("Pick a folder that isn't inside the current one (or around it). Nothing was moved.");
+            throw new StorageMoveException(NamText.Get("Settings · Location of saved files / Folder inside the current one"));
         if (Directory.Exists(to) && Directory.EnumerateFileSystemEntries(to).Any(e => !IsLeftover(Path.GetFileName(e))))
-            throw new StorageMoveException("That folder isn't empty. Pick an empty folder, or make a new one. Nothing was moved.");
+            throw new StorageMoveException(NamText.Get("Settings · Location of saved files / Folder not empty"));
 
         var files = FilesIn(from);
         long needed = files.Sum(f => new FileInfo(Path.Combine(from, f)).Length);
@@ -98,7 +99,7 @@ public static class StorageLocation
         if (!string.IsNullOrEmpty(root) && FreeSpaceOf(root) is { } free && free < needed + 32_000_000)
         {
             var name = root.TrimEnd('\\');
-            throw new StorageMoveException($"Not enough free space on {name}. NAM needs {Size(needed)} and {name} has {Size(free)} free. Nothing was moved.");
+            throw new StorageMoveException(NamText.Get("Settings · Location of saved files / Not enough space", ("drive", name), ("needed", Size(needed)), ("free", Size(free))));
         }
 
         var createdRoot = !Directory.Exists(to);
@@ -109,7 +110,7 @@ public static class StorageLocation
             for (var i = 0; i < files.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                if (i % 25 == 0) progress?.Report($"Moving your files... {i * 100 / Math.Max(1, files.Count)}%");
+                if (i % 25 == 0) progress?.Report(NamText.Get("Settings · Location of saved files / Moving files", ("percent", i * 100 / Math.Max(1, files.Count))));
                 var target = Path.Combine(to, files[i]);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 File.Copy(Path.Combine(from, files[i]), target, overwrite: true);
@@ -124,13 +125,13 @@ public static class StorageLocation
         {
             Rollback(to, createdRoot, copied);
             if (ex is OperationCanceledException) throw;
-            throw new StorageMoveException($"NAM couldn't move your files: {ex.Message} Nothing was lost: NAM is still using the old folder, and what was copied was deleted again.");
+            throw new StorageMoveException(NamText.Get("Settings · Location of saved files / Move failed", ("error", ex.Message)));
         }
 
         if (storage) Current = to;
         // The copy is checked: the old files go. One a program still has open stays, which is no problem.
         foreach (var file in files)
-            try { File.Delete(Path.Combine(from, file)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try { File.Delete(Path.Combine(from, file)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex); }
         RemoveEmptyFolders(from);
     }
 
@@ -153,7 +154,7 @@ public static class StorageLocation
             foreach (var file in copied) File.Delete(file);
             RemoveEmptyFolders(to, keepRoot: true); // the folder you picked stays, as it was
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex); }
     }
 
     private static void RemoveEmptyFolders(string folder, bool keepRoot = false)
@@ -165,7 +166,7 @@ public static class StorageLocation
                 if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
             if (!keepRoot && !Same(folder, DefaultFolder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex); }
     }
 
     /// <summary>How much space the saved files take.</summary>

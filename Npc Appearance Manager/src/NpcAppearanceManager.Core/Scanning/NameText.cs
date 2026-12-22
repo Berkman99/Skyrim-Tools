@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 
 namespace NpcAppearanceManager.Core.Scanning;
 
@@ -21,6 +21,6 @@ public static class NameText
     {
         if (string.IsNullOrEmpty(name) || name.All(c => c < 0x80)) return name;
         try { return StrictUtf8.GetString(Western.GetBytes(name)); }
-        catch { return name; } // not UTF-8 after all (e.g. a French name with accents): it was right already
+        catch { return name; /* expected: not UTF-8 after all (e.g. a French name with accents): it was right already */ }
     }
 }

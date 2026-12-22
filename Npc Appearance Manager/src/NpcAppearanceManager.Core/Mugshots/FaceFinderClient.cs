@@ -128,7 +128,7 @@ public sealed class FaceFinderClient
             }, ct, asBytes: false) as string;
             return text == null ? null : JsonDocument.Parse(text);
         }
-        catch (JsonException) { return null; }
+        catch (JsonException failure) { Core.Logging.NamLog.Failed(failure); return null; }
         finally { Gate.Release(); }
     }
 
@@ -149,8 +149,8 @@ public sealed class FaceFinderClient
                 if (!response.IsSuccessStatusCode) return null;
                 return asBytes ? await response.Content.ReadAsByteArrayAsync(ct) : await response.Content.ReadAsStringAsync(ct);
             }
-            catch (HttpRequestException) { await Task.Delay(1000 * (attempt + 1), ct); }
-            catch (TaskCanceledException) when (!ct.IsCancellationRequested) { /* timeout: retry */ }
+            catch (HttpRequestException failure) { Core.Logging.NamLog.Failed(failure); await Task.Delay(1000 * (attempt + 1), ct); }
+            catch (TaskCanceledException failure) when (!ct.IsCancellationRequested) { Core.Logging.NamLog.Failed(failure); /* timeout: retry */ }
         }
         return null;
     }

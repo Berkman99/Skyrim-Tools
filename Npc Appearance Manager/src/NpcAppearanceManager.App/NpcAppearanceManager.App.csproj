@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>NpcAppearanceManager.App</RootNamespace>
     <AssemblyName>NPC Appearance Manager</AssemblyName>
-    <Version>1.5.7</Version>
+    <Version>1.6.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>NPC Appearance Manager</Product>
     <Company>NPC Appearance Manager</Company>
@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Microsoft.Diagnostics.Runtime" Version="4.2.751201" />
   </ItemGroup>
 
   <ItemGroup>

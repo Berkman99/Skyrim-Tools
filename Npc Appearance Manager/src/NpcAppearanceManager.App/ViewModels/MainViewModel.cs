@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NpcAppearanceManager.Core.Build;
@@ -6,6 +6,8 @@ using NpcAppearanceManager.Core.Environment;
 using NpcAppearanceManager.Core.Mugshots;
 using NpcAppearanceManager.Core.Scanning;
 using NpcAppearanceManager.Core.Settings;
+using NpcAppearanceManager.Core.Text;
+using NpcAppearanceManager.App.Views;
 
 namespace NpcAppearanceManager.App.ViewModels;
 
@@ -38,6 +40,14 @@ public partial class MainViewModel : ObservableObject
     }
 
     [ObservableProperty] private string _faceFinderStatus = "";
+
+    /// <summary>The FaceFinder line in Pick faces: only while the list is being got, or when getting it failed (Settings always shows it).</summary>
+    public string? FaceFinderNotice => _downloadingCatalog || _catalogFailed ? FaceFinderStatus : null;
+
+    partial void OnFaceFinderStatusChanged(string value) => OnPropertyChanged(nameof(FaceFinderNotice));
+
+    /// <summary>"Updating..." on every step while NAM reads your changed mods again.</summary>
+    [ObservableProperty] private string? _updatingText;
     private Task? _catalogDownload;
     private bool _downloadingCatalog; // progress reports arriving after the end are dropped
     /// <summary>FaceFinder is on but its list isn't there yet (being downloaded, or about to be).</summary>
@@ -66,7 +76,12 @@ public partial class MainViewModel : ObservableObject
     }
 
     partial void OnFavoritesChanged(FavoritesViewModel? value) => OnPropertyChanged(nameof(ShowsFavorites));
-    partial void OnCurrentStepChanged(Page value) => OnPropertyChanged(nameof(ShowsFavorites));
+    partial void OnCurrentStepChanged(Page value)
+    {
+        Core.Logging.NamLog.Write($"You: opened {value}");
+        OnPropertyChanged(nameof(ShowsFavorites));
+        Chooser?.InUseChanged(); // "In use" leaves out the use by the NPC you give a face on this step
+    }
 
     [RelayCommand] private void ToggleFavorites() => IsFavoritesOpen = !IsFavoritesOpen;
 
@@ -88,7 +103,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private object? _currentPage;
     [ObservableProperty] private Page _currentStep = Page.Npcs;
     [ObservableProperty] private string? _busyMessage;
-    [ObservableProperty] private string _setupDescription = "Looking for your game...";
+    [ObservableProperty] private string _setupDescription = NamText.Get("Settings / Looking for your game");
 
     public MainViewModel(string[] args)
     {
@@ -100,6 +115,87 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>Your picks: the same whichever profile or mod manager NAM was opened with.</summary>
     public ProfileSelections Selections => Settings.Shared;
+
+    /// <summary>
+    /// The face mods Settings' "Use own skin" lists, with how many of your NPCs each is for: the mods of the faces you set
+    /// (amber picks, teal faces and copies) your skin fits. A mod with even one head of its own laid out differently from
+    /// the game's (COTR-style) is left out whole. Faces are looked at when NAM opens (<see cref="CheckOwnSkin"/>); one not
+    /// looked at yet doesn't count. The old "Use own skin" checkbox, if it was on, ticks every listed mod once.
+    /// </summary>
+    public List<(string Mod, int Npcs)> OwnSkinList()
+    {
+        if (Chooser is not { } chooser) return [];
+        var known = Selections.OwnSkinChecked;
+        var list = OwnSkinFaces(chooser)
+            .Select(x => (x.Mod, Fit: known.TryGetValue(PicksRequest.OwnSkinKey(x.Mod, x.Npc), out var fit) ? fit : (OwnSkinFit?)null))
+            .Where(x => x.Fit != null)
+            .GroupBy(x => x.Mod, StringComparer.OrdinalIgnoreCase)
+            .Where(g => !g.Any(x => x.Fit == OwnSkinFit.OwnHead))
+            .Select(g => (Mod: g.Key, Npcs: g.Count(x => x.Fit == OwnSkinFit.Fits)))
+            .Where(m => m.Npcs > 0)
+            .OrderBy(m => m.Mod, StringComparer.OrdinalIgnoreCase).ToList();
+        if (known.Count == 0) return list; // nothing looked at yet: the old checkbox waits
+        if (Settings.UseOwnSkin)
+        {
+            foreach (var (mod, _) in list)
+                if (!Selections.OwnSkinMods.Contains(mod, StringComparer.OrdinalIgnoreCase)) Selections.OwnSkinMods.Add(mod);
+            Settings.UseOwnSkin = false;
+            SaveSettings();
+        }
+        return list;
+    }
+
+    /// <summary>The faces of the NPCs you set (amber picks, teal faces and copies), each with its installed face mod.</summary>
+    public static IEnumerable<(string Mod, Mutagen.Bethesda.Plugins.FormKey Npc)> OwnSkinFaces(NpcChooserViewModel chooser) =>
+        FacesSet(chooser).Select(f => (f.Look.ModName, f.Npc));
+
+    private static IEnumerable<OwnSkinCheck.Face> FacesSet(NpcChooserViewModel chooser) =>
+        chooser.Rows.Where(r => chooser.CanSaveFace(r) && r.IsSet).Select(FaceOf).OfType<OwnSkinCheck.Face>();
+
+    /// <summary>The installed face an NPC you set gets (a copy over a pick over a teal mod); null for its original face.</summary>
+    private static OwnSkinCheck.Face? FaceOf(NpcRowViewModel row)
+    {
+        if (row.Copy is { } copy)
+            return copy.From.Entry.Looks.FirstOrDefault(l => l.ModName == copy.Face) is { } copied ? new(copied, row.Entry.FormKey, true) : null;
+        var look = row.IsPicked ? row.ChosenLook : row.Entry.Looks.FirstOrDefault(l => l.ModName == row.UseMod);
+        return look != null ? new(look, row.Entry.FormKey, false) : null;
+    }
+
+    private Task? _ownSkinCheck;
+
+    /// <summary>
+    /// Looks at the faces of the NPCs you set that haven't been looked at yet, in the background, for Settings' "Use own
+    /// skin" list: when NAM opens (each face once, remembered after), and when Settings opens (the faces you set since).
+    /// </summary>
+    public void CheckOwnSkin()
+    {
+        if (Chooser is not { } chooser || Setup is not { } setup || _ownSkinCheck is { IsCompleted: false }) return;
+        if (Selections.OwnSkinRule != OwnSkinCheck.Rule)
+        {
+            Selections.OwnSkinChecked.Clear(); // found another way: every face is looked at again
+            Selections.OwnSkinRule = OwnSkinCheck.Rule;
+        }
+        var known = Selections.OwnSkinChecked;
+        var faces = FacesSet(chooser).Where(f => !known.ContainsKey(PicksRequest.OwnSkinKey(f.Look.ModName, f.Npc))).ToList();
+        if (faces.Count == 0) return;
+        var plugins = Plugins;
+        var folder = StorageLocation.Current;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        _ownSkinCheck = Task.Run(() => OwnSkinCheck.Check(setup, plugins, faces, folder)).ContinueWith(done =>
+        {
+            if (done.IsFaulted) { Core.Logging.NamLog.Write("Use own skin: looking at faces failed: " + done.Exception?.GetBaseException()); return; }
+            if (Setup != setup) return; // the setup changed meanwhile: looked at again for the new one
+            foreach (var (face, fit) in done.Result) Selections.OwnSkinChecked[face] = fit;
+            Core.Logging.NamLog.Write($"Use own skin: looked at {faces.Count} faces in {clock.Elapsed.TotalSeconds:0.00} s (in the background)");
+            SaveSettings();
+            SettingsPage.RefreshOwnSkinMods();
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    partial void OnChooserChanged(NpcChooserViewModel? value)
+    {
+        if (value != null) Application.Current.Dispatcher.BeginInvoke(CheckOwnSkin, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
 
     /// <summary>The mod manager in use: MO2 when opened from it, else the one picked on first start.</summary>
     public ModManager Manager => Mo2Detector.Detect(_args) != null ? ModManager.Mo2 : Settings.Manager ?? GuessManager();
@@ -134,7 +230,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (!TryDetectSetup(out var problem))
         {
-            SetupDescription = problem;
+            LiveText.Set(this, "SetupDescription", () => SetupDescription = _setupProblem?.Invoke() ?? problem);
             ShowPage(Page.Settings);
             return;
         }
@@ -151,7 +247,7 @@ public partial class MainViewModel : ObservableObject
     public bool TryDetectSetup(out string problem)
     {
         problem = "";
-        VortexWarning = null;
+        LiveText.Set(this, "VortexWarning", () => VortexWarning = null);
         try
         {
             var manager = Manager;
@@ -165,13 +261,13 @@ public partial class MainViewModel : ObservableObject
                     var instance = Mo2Instance.Load(Settings.Mo2IniPath);
                     Setup = GameSetup.FromMo2(instance, Settings.Mo2Profile ?? instance.SelectedProfile, "Saved Mod Organizer 2 instance", Settings.GameFolder);
                 }
-                else return Fail(out problem, "Open this program from Mod Organizer 2, or set your MO2 instance below.");
+                else return Fail(out problem, () => NamText.Get("Settings / No MO2 instance"));
             }
             else
             {
                 var game = FindGame(manager);
                 if (game == null || !File.Exists(Path.Combine(game, "Data", "Skyrim.esm")))
-                    return Fail(out problem, "Couldn't find Skyrim Special Edition. Set your Skyrim game folder below.");
+                    return Fail(out problem, () => NamText.Get("Settings / No Skyrim folder"));
                 if (Settings.GameFolder == null)
                 {
                     // Remembered, so the Settings page shows it and it's still known next time.
@@ -180,39 +276,54 @@ public partial class MainViewModel : ObservableObject
                 }
                 if (manager == ModManager.Vortex && !Vortex.HasDeployed(game))
                 {
-                    VortexWarning = "Deploy your mods in Vortex once, then NAM finds them.";
-                    return Fail(out problem, "Vortex hasn't deployed any mods to this Skyrim game folder yet.");
+                    LiveText.Set(this, "VortexWarning", () => VortexWarning = NamText.Get("Settings / Vortex not deployed, what to do"));
+                    return Fail(out problem, () => NamText.Get("Settings / Vortex not deployed"));
                 }
                 Setup = manager == ModManager.Vortex
                     ? GameSetup.FromVortex(game, Mo2Detector.LaunchedFromVortex() ? "Launched from Vortex" : "Vortex")
                     : GameSetup.FromGameFolder(game, "No mod manager");
             }
         }
-        catch (Exception ex)
-        {
-            return Fail(out problem, "Couldn't read your setup: " + ex.Message);
+        catch (Exception ex) { Core.Logging.NamLog.Failed(ex);
+            return Fail(out problem, () => NamText.Get("Settings / Setup unreadable", ("error", ex.Message)));
         }
 
-        SetupDescription = Setup.Manager switch
-        {
-            ModManager.Mo2 => $"Mod Organizer 2 · profile \"{Setup.ProfileName}\" · {Setup.AllMods.Count} mods ({Setup.AllMods.Count(m => m.IsEnabled)} enabled)  ({Setup.HowFound})",
-            ModManager.Vortex => $"Vortex · active profile · {Setup.AllMods.Count} mods ({Setup.AllMods.Count(m => m.IsEnabled)} enabled)",
-            _ => $"No mod manager · Skyrim at {Setup.GameFolder}",
-        };
+        LiveText.Set(this, "SetupDescription", () => SetupDescription = Describe(Setup));
         Core.Logging.NamLog.UseFolder(StorageLocation.Current);
         Core.Logging.NamLog.Write("Setup: " + SetupDescription);
         var skyrimEsm = Setup.ResolvePluginPath("Skyrim.esm");
         Core.Logging.NamLog.Write($"Skyrim folder: {Setup.GameFolder} · Skyrim.esm: {skyrimEsm ?? "NOT FOUND"} · {Setup.LoadOrder.Count:N0} plugins in the load order");
+        Core.Logging.SetupLog.Settings(Settings);
+        Core.Logging.SetupLog.ModList(Setup);
         ResetPlugins();
         UseOwnMugshotsFolder();
         Mugshots.Generator = SettingsPage.CreateGenerator(Setup);
         return true;
     }
 
-    /// <summary>No usable setup: the steps close until it's fixed in Settings.</summary>
-    private bool Fail(out string problem, string message)
+    private static string Describe(GameSetup setup) => setup.Manager switch
     {
-        problem = message;
+        ModManager.Mo2 => NamText.Get("Settings / Setup with MO2", ("profile", setup.ProfileName), ("mods", setup.AllMods.Count), ("enabled", setup.AllMods.Count(m => m.IsEnabled)), ("how found", HowFoundText(setup.HowFound))),
+        ModManager.Vortex => NamText.Get("Settings / Setup with Vortex", ("mods", setup.AllMods.Count), ("enabled", setup.AllMods.Count(m => m.IsEnabled))),
+        _ => NamText.Get("Settings / Setup without a mod manager", ("folder", setup.GameFolder)),
+    };
+
+    /// <summary>How NAM found your MO2 instance, as the setup line says it.</summary>
+    private static string HowFoundText(string howFound) => howFound switch
+    {
+        "Launched from Mod Organizer 2" => NamText.Get("Settings / Found: launched from MO2"),
+        "Saved Mod Organizer 2 instance" => NamText.Get("Settings / Found: saved MO2 instance"),
+        "Command-line argument" => NamText.Get("Settings / Found: command-line argument"),
+        _ => howFound,
+    };
+
+    /// <summary>No usable setup: the steps close until it's fixed in Settings.</summary>
+    private Func<string>? _setupProblem;
+
+    private bool Fail(out string problem, Func<string> message)
+    {
+        _setupProblem = message;
+        problem = message();
         Setup = null;
         ResetPlugins();
         return false;
@@ -243,7 +354,7 @@ public partial class MainViewModel : ObservableObject
         var target = to ?? AppSettings.DefaultMugshotsFolder;
         Chooser?.StopPictures();
         var moved = false;
-        await RunBusyAsync("Moving your mugshots...", async progress =>
+        await RunBusyAsync(NamText.Get("Settings · Mugshots / Moving mugshots"), async progress =>
         {
             try
             {
@@ -253,7 +364,7 @@ public partial class MainViewModel : ObservableObject
             catch (StorageMoveException ex)
             {
                 Core.Logging.NamLog.Write("Moving mugshots failed: " + ex.Message);
-                MessageBox.Show(Application.Current.MainWindow!, ex.Message, AppSettings.AppName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                Views.Message.Show(Application.Current.MainWindow!, ex.Message, AppSettings.AppName, MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         });
         if (moved)
@@ -301,7 +412,11 @@ public partial class MainViewModel : ObservableObject
         if (Setup == null) return;
         var setup = Setup;
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        await RunBusyAsync("Checking your mods...", async progress =>
+        // What happens after the NPCs are read, before the first step shows, for NAM.log.
+        var lap = new System.Diagnostics.Stopwatch();
+        var laps = new List<string>();
+        void Lap(string what) { laps.Add($"{what} {lap.Elapsed.TotalSeconds:0.00} s"); lap.Restart(); }
+        await RunBusyAsync(NamText.Get("Loading / Checking your mods"), async progress =>
         {
             var plugins = Plugins;
             var timings = _loading = new LoadTimings();
@@ -310,34 +425,47 @@ public partial class MainViewModel : ObservableObject
             var withFaces = PreScan.Where(m => m.IsAppearanceMod).ToList();
             var all = PreScan;
             Index = await Task.Run(() => NpcScanner.Scan(setup, withFaces, all, plugins, progress, timings: timings));
+            timings.End();
+            Core.Logging.NamLog.Write("Loading took: " + timings.Steps());
             _loading = null;
+            lap.Restart();
             if (Catalog == null && Settings.UseFaceFinder) { Catalog = await Task.Run(FaceFinderCatalog.Load); Mugshots.Catalog = Catalog; }
+            Lap("FaceFinder's list");
         });
         if (Index == null) return;
         LogScan(Index, PreScan, clock.Elapsed);
         if (ArchiveHelper.UnreadableArchives is { Count: > 0 } broken)
         {
             foreach (var archive in broken) Core.Logging.NamLog.Write($"Couldn't read archive (damaged): {archive}");
-            MessageBox.Show(Application.Current.MainWindow!,
-                string.Join("\n", broken.Select(a => $"Couldn't read {Path.GetFileName(a)} (damaged archive). Faces inside it are skipped.")),
+            Views.Message.Show(Application.Current.MainWindow!,
+                string.Join("\n", broken.Select(a => NamText.Get("Pop-ups / Damaged archive", ("archive", Path.GetFileName(a))))),
                 AppSettings.AppName, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+        Lap("the log");
         Chooser?.StopPictures();
         var plugins = Plugins;
         FacePlugins = Task.Run(() => new FacePlugins(setup, plugins));
         Chooser = new NpcChooserViewModel(this, Index);
+        Lap("Pick faces");
         ModPicker = new ModPickerViewModel(this, Chooser);
+        Lap("Pick mods");
         CopyFaces = new FaceCopyViewModel(this, Chooser);
+        Lap("Copy faces");
         Favorites = new FavoritesViewModel(this, Chooser);
+        Lap("Favorites");
         Build = new BuildViewModel(this);
+        Lap("Summary");
+        WatchMods(setup);
         ShowPage(Page.Mods);
-        if (Catalog != null) FaceFinderStatus = CatalogText(Catalog);
+        Lap("showing Pick mods");
+        Core.Logging.NamLog.Write("After loading: " + string.Join(", ", laps) + ".");
+        if (Catalog != null) LiveText.Set(this, "FaceFinderStatus", () => FaceFinderStatus = CatalogText(Catalog));
         else if (Settings.UseFaceFinder) UpdateFaceFinder();
         StartDownloadAll();
     }
 
     private static string CatalogText(FaceFinderCatalog c) =>
-        $"FaceFinder: {c.Faces.Count:N0} faces from {c.Mods.Count:N0} mods (downloaded {c.DownloadedAt:d})";
+        NamText.Get("Settings · Mugshots / FaceFinder list", ("faces", c.Faces.Count.ToString("N0")), ("mods", c.Mods.Count.ToString("N0")), ("date", c.DownloadedAt.ToString("d")));
 
     /// <summary>After switching FaceFinder on: uses the list already downloaded, or downloads it.</summary>
     public void StartFaceFinder()
@@ -346,7 +474,7 @@ public partial class MainViewModel : ObservableObject
         if (saved == null) { UpdateFaceFinder(); return; }
         Catalog = saved;
         Mugshots.Catalog = saved;
-        FaceFinderStatus = CatalogText(saved);
+        LiveText.Set(this, "FaceFinderStatus", () => FaceFinderStatus = CatalogText(saved));
         Chooser?.ApplyCatalog(saved);
         StartDownloadAll();
     }
@@ -358,12 +486,13 @@ public partial class MainViewModel : ObservableObject
     public void UpdateFaceFinder()
     {
         if (_catalogDownload is { IsCompleted: false }) return;
-        FaceFinderStatus = "FaceFinder: getting the list of faces...";
+        LiveText.Set(this, "FaceFinderStatus", () => FaceFinderStatus = NamText.Get("Settings · Mugshots / FaceFinder getting list"));
         _catalogFailed = false;
         _downloadingCatalog = true;
+        OnPropertyChanged(nameof(FaceFinderNotice));
         var progress = new Progress<(int Done, int Total)>(p =>
         {
-            if (_downloadingCatalog) FaceFinderStatus = $"FaceFinder: getting the list of faces ({p.Done:N0} / {p.Total:N0} mods)...";
+            if (_downloadingCatalog) LiveText.Set(this, "FaceFinderStatus", () => FaceFinderStatus = NamText.Get("Settings · Mugshots / FaceFinder getting list, count", ("number", p.Done.ToString("N0")), ("count", p.Total.ToString("N0"))));
         });
         _catalogDownload = DownloadCatalogAsync(progress);
     }
@@ -382,15 +511,14 @@ public partial class MainViewModel : ObservableObject
             _downloadingCatalog = false;
             Catalog = catalog;
             Mugshots.Catalog = catalog;
-            FaceFinderStatus = CatalogText(catalog);
+            LiveText.Set(this, "FaceFinderStatus", () => FaceFinderStatus = CatalogText(catalog));
             Chooser?.ApplyCatalog(catalog);
             StartDownloadAll();
         }
-        catch (Exception ex)
-        {
+        catch (Exception ex) { Core.Logging.NamLog.Failed(ex);
             _downloadingCatalog = false;
             _catalogFailed = true;
-            FaceFinderStatus = "FaceFinder: couldn't get the list of faces. " + ex.Message;
+            LiveText.Set(this, "FaceFinderStatus", () => FaceFinderStatus = NamText.Get("Settings · Mugshots / FaceFinder list failed", ("error", ex.Message)));
             Chooser?.ResumePictures();
         }
     }
@@ -406,9 +534,9 @@ public partial class MainViewModel : ObservableObject
         var cts = _downloadAll = new CancellationTokenSource();
         var faces = catalog.Faces.Where(f => f.NpcKey != null).ToList();
         int done = 0, failed = 0;
-        FaceFinderPicturesStatus = $"FaceFinder mugshots: checking {faces.Count:N0}...";
+        LiveText.Set(this, "FaceFinderPicturesStatus", () => FaceFinderPicturesStatus = NamText.Get("Settings · Mugshots / FaceFinder mugshots checking", ("count", faces.Count.ToString("N0"))));
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        timer.Tick += (_, _) => FaceFinderPicturesStatus = $"FaceFinder mugshots: {done:N0} / {faces.Count:N0}" + (failed > 0 ? $" ({failed:N0} couldn't be downloaded)" : "");
+        timer.Tick += (_, _) => LiveText.Set(this, "FaceFinderPicturesStatus", () => FaceFinderPicturesStatus = NamText.Get("Settings · Mugshots / FaceFinder mugshots progress", ("number", done.ToString("N0")), ("count", faces.Count.ToString("N0"))) + (failed > 0 ? " " + NamText.Get("Settings · Mugshots / FaceFinder mugshots failed count", ("count", failed.ToString("N0"))) : ""));
         timer.Start();
         _ = Task.Run(async () =>
         {
@@ -426,9 +554,9 @@ public partial class MainViewModel : ObservableObject
             {
                 timer.Stop();
                 if (_downloadAll == cts) _downloadAll = null;
-                FaceFinderPicturesStatus = cts.IsCancellationRequested
-                    ? $"FaceFinder mugshots: stopped at {done:N0} / {faces.Count:N0}. What's saved stays."
-                    : $"FaceFinder mugshots: all {faces.Count - failed:N0} saved" + (failed > 0 ? $" ({failed:N0} couldn't be downloaded)" : "");
+                LiveText.Set(this, "FaceFinderPicturesStatus", () => FaceFinderPicturesStatus = cts.IsCancellationRequested
+                    ? NamText.Get("Settings · Mugshots / FaceFinder mugshots stopped", ("number", done.ToString("N0")), ("count", faces.Count.ToString("N0")))
+                    : NamText.Get("Settings · Mugshots / FaceFinder mugshots done", ("count", (faces.Count - failed).ToString("N0"))) + (failed > 0 ? " " + NamText.Get("Settings · Mugshots / FaceFinder mugshots failed count", ("count", failed.ToString("N0"))) : ""));
             });
         });
     }
@@ -447,12 +575,22 @@ public partial class MainViewModel : ObservableObject
         var listed = index.Npcs.Count(n => !n.OnlyToCopy);
         Core.Logging.NamLog.Write($"NPCs: {listed:N0} listed, {index.Npcs.Count - listed:N0} only as faces to copy, from {mods.Count(m => m.IsAppearanceMod):N0} mods with faces ({took.TotalSeconds:0} s). " +
                                   $"Left out: {report.Creatures:N0} creatures, {report.Unreadable:N0} faces of NPCs that aren't in the load order.");
-        foreach (var plugin in report.UnreadablePlugins.Take(30)) Core.Logging.NamLog.Write("Couldn't read plugin: " + plugin);
-        if (report.UnreadablePlugins.Count > 30) Core.Logging.NamLog.Write($"...and {report.UnreadablePlugins.Count - 30:N0} more plugins that couldn't be read.");
+        foreach (var plugin in report.UnreadablePlugins) Core.Logging.NamLog.Write("Couldn't read plugin: " + plugin);
         if (report.UnknownRaces.Count > 0)
             Core.Logging.NamLog.Write($"Races not recognised (their NPCs aren't listed): " +
-                                      string.Join(", ", report.UnknownRaces.OrderByDescending(r => r.Value).Take(20).Select(r => $"{r.Key} ({r.Value:N0} NPCs)")) +
-                                      (report.UnknownRaces.Count > 20 ? $" and {report.UnknownRaces.Count - 20:N0} more" : ""));
+                                      string.Join(", ", report.UnknownRaces.OrderByDescending(r => r.Value).Select(r => $"{r.Key} ({r.Value:N0} NPCs)")));
+        // Each mod's faces that aren't listed, and why: written again only when they changed (NAM.log keeps the last copy).
+        var leftOut = report.LeftOut.GroupBy(x => (x.Mod, x.Why)).OrderBy(g => g.Key.Mod, StringComparer.OrdinalIgnoreCase)
+            .Select(g => $"  {g.Key.Mod}: {g.Count():N0} face{(g.Count() == 1 ? "" : "s")} not listed, {g.Key.Why}: " +
+                         string.Join(", ", g.Select(x => x.Npc.IsNull ? "?" : x.Npc.ToString()).Distinct())).ToList();
+        if (leftOut.Count == 0) return;
+        var id = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", leftOut))))[..10];
+        if (Core.Logging.NamLog.Contains($"(#{id})")) Core.Logging.NamLog.Write($"Faces not listed: same as before (#{id}).");
+        else
+        {
+            Core.Logging.NamLog.Write($"Faces not listed (#{id}):");
+            foreach (var line in leftOut) Core.Logging.NamLog.Write(line);
+        }
     }
 
     /// <summary>The steps of loading the NPC list while it loads (null otherwise): NAM.log gets the one under way if NAM is closed.</summary>
@@ -469,11 +607,11 @@ public partial class MainViewModel : ObservableObject
         _busySince = System.Diagnostics.Stopwatch.GetTimestamp();
         var progress = new Progress<string>(m => BusyMessage = m);
         try { await work(progress); }
-        catch (Exception) when (_closing) { }
+        catch (Exception) when (_closing) { /* expected: NAM is closing */ }
         catch (Exception ex)
         {
             Core.Logging.NamLog.Write($"Failed while \"{BusyMessage}\": {ex}");
-            MessageBox.Show(Application.Current.MainWindow!, ex.Message, AppSettings.AppName, MessageBoxButton.OK, MessageBoxImage.Warning);
+            Views.Message.Show(Application.Current.MainWindow!, ex.Message, AppSettings.AppName, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
         {
@@ -499,10 +637,111 @@ public partial class MainViewModel : ObservableObject
             Page.Build => (object?)Build ?? SettingsPage,
             _ => SettingsPage,
         };
-        if (page == Page.Settings) SettingsPage.Refresh();
+        if (page == Page.Settings)
+        {
+            SettingsPage.Refresh();
+            CheckOwnSkin(); // faces you set since NAM opened
+        }
         if (page == Page.Mods) ModPicker?.Start();
         if (page == Page.Copy) CopyFaces?.Start();
         if (page == Page.Build) Build?.RefreshSummary();
+    }
+
+    // Your mods changing while NAM is open (installed, updated, removed, turned on or off, moved in the list): whatever
+    // page you're on, NAM reads them all again in the background, as when it opens, and every page uses what it read (a
+    // mod you installed leaves "Install these first" by itself). Each page keeps your selected NPCs, searches and filters.
+    private ModWatcher? _watcher;
+    private System.Windows.Threading.DispatcherTimer? _quiet;
+    private bool _updating;
+
+    private void WatchMods(GameSetup setup)
+    {
+        _watcher?.Dispose();
+        _watcher = new ModWatcher(setup, [AppSettings.CacheFolder, Settings.EffectiveMugshotsFolder, StorageLocation.Current]);
+        _watcher.Changed += () => Application.Current?.Dispatcher.BeginInvoke(ModsChanged);
+    }
+
+    private void ModsChanged()
+    {
+        if (Build == null || _watcher == null) return;
+        Build.IsUpdating = true; // Save waits from the first change on
+        // An install writes many files: read once it's been quiet for a moment.
+        if (_quiet == null)
+        {
+            _quiet = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _quiet.Tick += (_, _) => { _quiet.Stop(); _ = UpdateModsAsync(); };
+        }
+        _quiet.Stop();
+        _quiet.Start();
+    }
+
+    private async Task UpdateModsAsync()
+    {
+        if (_updating || _watcher == null || Setup == null || Build == null) return;
+        if (Build.IsSaving || BusyMessage != null) { ModsChanged(); return; } // after Save (or what's under way) is done
+        _updating = true;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var (paths, everything) = _watcher.Take();
+        try
+        {
+            if (everything) ArchiveHelper.ClearCache();
+            else foreach (var path in paths.Where(p => p.EndsWith(".bsa", StringComparison.OrdinalIgnoreCase))) ArchiveHelper.Forget(path);
+            PicksWriter.ForgetModFiles();
+            var old = Setup;
+            var gameFolder = Settings.GameFolder;
+            var (setup, plugins, preScan, index) = await Task.Run(() =>
+            {
+                var s = old.Mo2 is { } mo2 ? GameSetup.FromMo2(Mo2Instance.Load(mo2.IniPath), old.ProfileName, old.HowFound, gameFolder)
+                    : old.Manager == ModManager.Vortex ? GameSetup.FromVortex(old.GameFolder, old.HowFound)
+                    : GameSetup.FromGameFolder(old.GameFolder, old.HowFound);
+                var p = new PluginCache(s);
+                var pre = ModPreScanner.Scan(s);
+                return (s, p, pre, NpcScanner.Scan(s, pre.Where(m => m.IsAppearanceMod).ToList(), pre, p));
+            });
+            // Closing, or Save started meanwhile: what was read isn't used, and it's read again once Save is done.
+            if (Build.IsSaving || BusyMessage != null || _closing)
+            {
+                plugins.Dispose();
+                Note(paths, everything);
+                return;
+            }
+            Chooser?.StopPictures();
+            Chooser?.SaveChoices();
+            var oldPlugins = _plugins;
+            var oldFacePlugins = FacePlugins;
+            Setup = setup;
+            _plugins = plugins;
+            PreScan = preScan;
+            Index = index;
+            LiveText.Set(this, "SetupDescription", () => SetupDescription = Describe(setup));
+            Mugshots.Generator = SettingsPage.CreateGenerator(setup);
+            FacePlugins = Task.Run(() => new FacePlugins(setup, plugins));
+            Chooser = new NpcChooserViewModel(this, index);
+            ModPicker = new ModPickerViewModel(this, Chooser);
+            CopyFaces = new FaceCopyViewModel(this, Chooser);
+            Favorites = new FavoritesViewModel(this, Chooser);
+            // The old plugins are closed once nothing reads them any more.
+            _ = oldFacePlugins.ContinueWith(_ => oldPlugins?.Dispose(), TaskScheduler.Default);
+            Core.Logging.NamLog.Write($"Your mods changed: read again in {clock.Elapsed.TotalSeconds:0.0} s.");
+            Core.Logging.SetupLog.ModList(setup);
+            LogScan(index, preScan, clock.Elapsed);
+            ShowPage(CurrentStep); // the page you're on, from what was read (its NPCs and filters as you had them)
+            if (CurrentStep != Page.Build) Build.RefreshSummary();
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.NamLog.Write("Reading your changed mods failed: " + ex);
+            Note(paths, everything);
+        }
+        finally
+        {
+            _updating = false;
+            if (_watcher.HasChanges && !_closing) ModsChanged(); // more changed meanwhile
+            else Build.IsUpdating = false;
+        }
+
+        // What was taken but not used counts as still changed.
+        void Note(IReadOnlyCollection<string> notUsed, bool all) => _watcher?.Keep(notUsed, all);
     }
 
     [RelayCommand] private void GoToMods() { if (ModPicker != null) ShowPage(Page.Mods); }
@@ -536,16 +775,16 @@ public partial class MainViewModel : ObservableObject
         Chooser?.StopPictures();
         _plugins?.Dispose();
         _plugins = null;
-        await RunBusyAsync("Starting fresh...", _ => Task.Run(() =>
+        await RunBusyAsync(NamText.Get("Settings · Location of saved files / Starting fresh"), _ => Task.Run(() =>
         {
             foreach (var file in new[] { AppSettings.FilePath, AppSettings.FilePath + ".tmp", AppSettings.FilePath + ".broken", FaceFinderCatalog.FilePath })
-                try { if (File.Exists(file)) File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                try { if (File.Exists(file)) File.Delete(file); } catch (IOException failure) { Core.Logging.NamLog.Failed(failure); } catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
             foreach (var folder in new[]
                      {
                          Path.Combine(AppSettings.CacheFolder, "Generated pictures"), Path.Combine(AppSettings.CacheFolder, "Extracted"),
                          Path.Combine(AppSettings.AppFolder, "CharacterViewerCache"), // the renderer makes it next to the exe
                      })
-                try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (IOException failure) { Core.Logging.NamLog.Failed(failure); } catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
         }));
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.Environment.ProcessPath!, _args) { UseShellExecute = false });
         Application.Current.Shutdown();
@@ -564,7 +803,7 @@ public partial class MainViewModel : ObservableObject
         Chooser?.SaveChoices();
         SaveSettings(); // the settings file is up to date before it moves
         var moved = false;
-        await RunBusyAsync("Moving your files...", async progress =>
+        await RunBusyAsync(NamText.Get("Settings · Location of saved files / Moving your files"), async progress =>
         {
             try
             {
@@ -574,7 +813,7 @@ public partial class MainViewModel : ObservableObject
             catch (StorageMoveException ex)
             {
                 Core.Logging.NamLog.Write("Moving saved files failed: " + ex.Message);
-                MessageBox.Show(Application.Current.MainWindow!, ex.Message, AppSettings.AppName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                Views.Message.Show(Application.Current.MainWindow!, ex.Message, AppSettings.AppName, MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         });
         if (!moved)
@@ -602,6 +841,7 @@ public partial class MainViewModel : ObservableObject
             if (_loading?.Current() is { } step) Core.Logging.NamLog.Write(step);
         }
         StopDownloadAll();
+        _watcher?.Dispose();
         Chooser?.StopPictures();
         Chooser?.SaveChoices();
         SaveSettings();

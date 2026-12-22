@@ -9,11 +9,12 @@ using NpcAppearanceManager.Core.Logging;
 using NpcAppearanceManager.Core.Mugshots;
 using NpcAppearanceManager.Core.Settings;
 using NpcAppearanceManager.App.Views;
+using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.App.ViewModels;
 
 /// <summary>A mod to install before saving: picked faces come from it.</summary>
-public sealed partial class MissingMod(string name, string? url, IReadOnlyList<string> npcs, Action<string> report, Action? markInstalled = null)
+public sealed partial class MissingMod(string name, string? url, IReadOnlyList<string> npcs, Action<string> report, Action? markInstalled = null, Func<string>? note = null)
 {
     public string Name { get; } = name;
     public string? Url { get; } = url;
@@ -26,7 +27,7 @@ public sealed partial class MissingMod(string name, string? url, IReadOnlyList<s
 
     /// <summary>The NPCs you picked a face from this mod for.</summary>
     public IReadOnlyList<string> Npcs { get; } = npcs;
-    public string Details => Npcs.Count == 1 ? "1 NPC" : $"{Npcs.Count:N0} NPCs";
+    public string Details => string.Join(" · ", new[] { note?.Invoke(), Npcs.Count == 0 ? null : (Npcs.Count == 1 ? NamText.Get("Summary / 1 NPC") : NamText.Get("Summary / NPCs", ("count", Npcs.Count.ToString("N0")))) }.OfType<string>());
     public string NpcList => string.Join(System.Environment.NewLine, Npcs);
     public bool HasUrl => Url != null;
 
@@ -54,6 +55,11 @@ public sealed class SummaryEntry
 
     /// <summary>The mod the new face comes from.</summary>
     public required string AfterMod { get; init; }
+
+    /// <summary>The new face's "In use" badge: the other NPCs that use it too (none: no badge), listed when hovered.</summary>
+    public TileUse InUse { get; init; }
+    public string? InUseText { get; init; }
+    public string InUseLabel { get; init; } = "";
 }
 
 /// <summary>
@@ -63,7 +69,7 @@ public sealed partial class SummaryGroup(string name, IReadOnlyList<NpcRowViewMo
 {
     public string Name { get; } = name;
     public int Count => rows.Count;
-    public string Header => $"{Name} · {(Count == 1 ? "1 NPC" : $"{Count:N0} NPCs")}";
+    public string Header => $"{Name} · {(Count == 1 ? NamText.Get("Summary / 1 NPC") : NamText.Get("Summary / NPCs", ("count", Count.ToString("N0"))))}";
 
     /// <summary>The NPCs' cards, made the first time the line is opened.</summary>
     [ObservableProperty] private IReadOnlyList<SummaryEntry> _entries = [];
@@ -74,15 +80,6 @@ public sealed partial class SummaryGroup(string name, IReadOnlyList<NpcRowViewMo
     {
         if (value && Entries.Count == 0) Entries = cards(rows);
     }
-}
-
-/// <summary>A requirement that isn't installed, with its page.</summary>
-public sealed partial class Requirement(string name, string url, Action<string> report)
-{
-    public string Name { get; } = name;
-
-    [RelayCommand]
-    private void Open() => UrlOpener.Open(url, report);
 }
 
 /// <summary>Step 4, Summary: every NPC whose face or name changes, and Save, which puts the picks in the game.</summary>
@@ -101,7 +98,6 @@ public partial class BuildViewModel : ObservableObject
 
     public ObservableCollection<SummaryEntry> Picked { get; } = [];
     public ObservableCollection<SummaryEntry> Copied { get; } = [];
-    public ObservableCollection<Requirement> Missing { get; } = [];
 
     /// <summary>After your picks, folded: NPCs given a face by a "Use for its NPCs" mod, one line per mod (in Pick mods' order).</summary>
     public ObservableCollection<SummaryGroup> UseGroups { get; } = [];
@@ -117,14 +113,25 @@ public partial class BuildViewModel : ObservableObject
     /// <summary>Mods you picked faces from but don't have installed; Save waits until they are.</summary>
     public ObservableCollection<MissingMod> ToInstall { get; } = [];
 
-    public string PickedTitle => $"Picked faces ({Picked.Count + UseGroups.Concat(DontUseGroups).Sum(g => g.Count):N0})";
-    public string CopiedTitle => $"Copied faces ({Copied.Count:N0})";
+    public string PickedTitle => NamText.Get("Summary / Picked faces", ("count", (Picked.Count + UseGroups.Concat(DontUseGroups).Sum(g => g.Count)).ToString("N0")));
+    public string CopiedTitle => NamText.Get("Summary / Copied faces", ("count", Copied.Count.ToString("N0")));
 
     /// <summary>
-    /// Save waits only for what's required: SKSE, Address Library and the mods you picked faces from. With nothing changed
-    /// since the last Save (picks, copies, names and add-ons), there's nothing to save.
+    /// Save waits only for the mods you picked faces from. SKSE, Address Library and NAM's own plugin are required with
+    /// the mod anyway, so NAM doesn't look for them.
     /// </summary>
-    public bool CanSave => Missing.Count == 0 && ToInstall.Count == 0 && !NamSkseMissing && !IsSaving;
+    public bool CanSave => ToInstall.Count == 0 && !IsSaving && !IsUpdating;
+
+    /// <summary>Your mods changed and NAM is reading them again: Save waits until it has.</summary>
+    [ObservableProperty] private bool _isUpdating;
+
+    partial void OnIsUpdatingChanged(bool value)
+    {
+        LiveText.Set(_main, "UpdatingText", () => _main.UpdatingText = value ? NamText.Get("Summary / Updating") : null);
+        if (value) LiveText.Set(this, "ProgressText", () => ProgressText = NamText.Get("Summary / Updating"));
+        else if (ProgressText == NamText.Get("Summary / Updating")) LiveText.Set(this, "ProgressText", () => ProgressText = "");
+        NotifySave();
+    }
 
     partial void OnHasUnsavedChanged(bool value) => NotifySave();
 
@@ -156,11 +163,6 @@ public partial class BuildViewModel : ObservableObject
         _main.SaveSettings();
         RefreshSummary();
     }
-
-    /// <summary>NAM's game part (it comes with the NAM download) isn't in any mod or Data.</summary>
-    [ObservableProperty] private bool _namSkseMissing;
-
-    partial void OnNamSkseMissingChanged(bool value) => NotifySave();
 
     partial void OnIsSavingChanged(bool value) => NotifySave();
 
@@ -223,15 +225,19 @@ public partial class BuildViewModel : ObservableObject
         var tiles = new List<LookTileViewModel>();
         var byUse = new Dictionary<string, List<NpcRowViewModel>>();
         var byDontUse = new Dictionary<string, List<NpcRowViewModel>>();
-        // Only NPCs that change: building every NPC's faces (thousands) would freeze the window.
-        foreach (var row in chooser.Rows.Where(r => r.HasCopy || r.IsChanged || r.CustomName != null))
+        // Only what you set (picks, copies, names, and the NPCs your teal and red mods have faces for), never what the
+        // game would show: that depends on the profile's mods, this is the same in every profile. Only those NPCs:
+        // building every NPC's faces (thousands) would freeze the window.
+        string? RedMod(NpcRowViewModel r) => r.HasCopy || r.IsPicked || r.IsTeal ? null
+            : _main.Selections.DontUseMods.FirstOrDefault(m => r.Entry.Looks.Any(l => l.ModName == m));
+        foreach (var row in chooser.Rows.Where(r => r.HasCopy || r.IsPicked || r.IsTeal || r.CustomName != null || RedMod(r) != null))
         {
-            // Changed by a Pick mods toggle, not by you: in its mod's folded line, its cards made when that's opened.
-            var groups = row.HasCopy || row.IsPicked || !row.IsChanged ? null
-                : row.UseMod != null ? byUse : row.SkippedMod != null ? byDontUse : null;
+            // From a Pick mods toggle, not your pick: in its mod's folded line, its cards made when that's opened.
+            var red = RedMod(row);
+            var groups = row.HasCopy || row.IsPicked ? null : row.IsTeal ? byUse : red != null ? byDontUse : null;
             if (groups != null)
             {
-                var mod = row.UseMod ?? row.SkippedMod!;
+                var mod = row.IsTeal ? row.UseMod! : red!;
                 if (!groups.TryGetValue(mod, out var list)) groups[mod] = list = [];
                 list.Add(row);
                 continue;
@@ -240,8 +246,12 @@ public partial class BuildViewModel : ObservableObject
             if (row.Copy is { } copy)
             {
                 var after = chooser.FaceTile(copy.From, copy.Face);
+                var (use, useText, uses) = after == null ? (TileUse.None, null, 0) : chooser.UseOf(after, row.Entry.FormKey);
                 Copied.Add(new SummaryEntry
                 {
+                    InUse = use,
+                    InUseText = useText,
+                    InUseLabel = LookTileViewModel.Label(uses),
                     Before = before,
                     After = after,
                     BeforeName = row.Entry.DisplayName,
@@ -250,11 +260,15 @@ public partial class BuildViewModel : ObservableObject
                 });
                 tiles.AddRange(new[] { before, after }.OfType<LookTileViewModel>());
             }
-            else if (row.IsChanged || row.CustomName != null)
+            else
             {
-                var after = row.IsChanged ? chooser.FaceTile(row, row.ChosenMod) : before;
+                var after = row.IsPicked ? chooser.FaceTile(row, row.ChosenMod) : before;
+                var (use, useText, uses) = after == null ? (TileUse.None, null, 0) : chooser.UseOf(after, row.Entry.FormKey);
                 Picked.Add(new SummaryEntry
                 {
+                    InUse = use,
+                    InUseText = useText,
+                    InUseLabel = LookTileViewModel.Label(uses),
                     Before = before,
                     After = after,
                     BeforeName = row.Entry.DisplayName,
@@ -268,13 +282,21 @@ public partial class BuildViewModel : ObservableObject
         var token = _pictures.Token;
         IReadOnlyList<SummaryEntry> Cards(IReadOnlyList<NpcRowViewModel> rows)
         {
-            var cards = rows.OrderBy(r => r.DisplayName, StringComparer.CurrentCultureIgnoreCase).Select(row => new SummaryEntry
+            var cards = rows.OrderBy(r => r.DisplayName, StringComparer.CurrentCultureIgnoreCase).Select(row =>
             {
-                Before = chooser.FaceTile(row, NpcRowViewModel.DefaultChoice(row.Entry)),
-                After = chooser.FaceTile(row, row.ChosenMod),
-                BeforeName = row.Entry.DisplayName,
-                AfterName = row.CustomName,
-                AfterMod = row.ChoiceText,
+                var after = chooser.FaceTile(row, row.ChosenMod);
+                var (use, useText, uses) = after == null ? (TileUse.None, null, 0) : chooser.UseOf(after, row.Entry.FormKey);
+                return new SummaryEntry
+                {
+                    Before = chooser.FaceTile(row, NpcRowViewModel.DefaultChoice(row.Entry)),
+                    After = after,
+                    BeforeName = row.Entry.DisplayName,
+                    AfterName = row.CustomName,
+                    AfterMod = row.ChoiceText,
+                    InUse = use,
+                    InUseText = useText,
+                    InUseLabel = LookTileViewModel.Label(uses),
+                };
             }).ToList();
             chooser.LoadTiles(cards.SelectMany(e => new[] { e.Before, e.After }).OfType<LookTileViewModel>().ToList(), token);
             return cards;
@@ -290,51 +312,80 @@ public partial class BuildViewModel : ObservableObject
 
         ToInstall.Clear();
         bool noManager = _main.Setup.IsNoManager;
+        var lines = new List<(string Name, string? Url, List<string> Npcs, Action? MarkInstalled, Func<string>? Note)>();
         foreach (var (mod, npcs) in chooser.OnlinePicks())
-            ToInstall.Add(new MissingMod(mod.Name, mod.Url, npcs, ShowMessage, noManager ? () => _ = MarkInstalledAsync(mod.Id) : null));
-        // Mods you picked faces from and uninstalled since: Nexus ones link to their page.
-        foreach (var (name, nexusId, npcs) in chooser.MissingPicks())
-            ToInstall.Add(new MissingMod(name, nexusId is { } id ? $"https://www.nexusmods.com/skyrimspecialedition/mods/{id}" : null, npcs, ShowMessage));
+            lines.Add((mod.Name, mod.Url, npcs, noManager ? () => _ = MarkInstalledAsync(mod.Id) : null, null));
+        // Mods you picked faces from, or whose NPCs you set something for, that aren't installed: Nexus ones link to their page.
+        foreach (var (name, url, npcs) in chooser.MissingPicks()) lines.Add((name, url, npcs, null, null));
+        // Pick mods' "Use" and "Don't use" mods that aren't installed: one line each, with what you set it to.
+        var installed = _main.Setup.AllMods.Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string? ModUrl(string mod) => _main.Selections.KnownModIds.TryGetValue(mod, out var id) ? $"https://www.nexusmods.com/skyrimspecialedition/mods/{id}" : null;
+        foreach (var mod in _main.Selections.UseMods.Where(m => !installed.Contains(m)))
+            lines.Add((mod, ModUrl(mod), [], null, () => NamText.Get("Summary / Missing mod: use")));
+        foreach (var mod in _main.Selections.DontUseMods.Where(m => !installed.Contains(m)))
+            lines.Add((mod, ModUrl(mod), [], null, () => NamText.Get("Summary / Missing mod: don't use")));
+        // One line per mod, whichever steps need it.
+        foreach (var g in lines.GroupBy(l => l.Name, StringComparer.OrdinalIgnoreCase))
+            ToInstall.Add(new MissingMod(g.Key, g.Select(l => l.Url).FirstOrDefault(u => u != null),
+                g.SelectMany(l => l.Npcs).Distinct().OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToList(), ShowMessage,
+                g.Select(l => l.MarkInstalled).FirstOrDefault(a => a != null), g.Select(l => l.Note).FirstOrDefault(n => n != null)));
 
-        Missing.Clear();
-        foreach (var requirement in MissingRequirements(_main.Setup)) Missing.Add(requirement);
-        NamSkseMissing = !HasNamSkse(_main.Setup);
-
-        HasUnsaved = !string.Equals(PicksText(chooser), _main.Selections.SavedPicks ?? "", StringComparison.OrdinalIgnoreCase);
+        HasUnsaved = !string.Equals(PicksText(), _main.Selections.SavedPicks ?? "", StringComparison.OrdinalIgnoreCase);
         if (HasUnsaved) JustSaved = false;
         OnPropertyChanged(nameof(HasAddOnAnswers));
         NotifySave();
     }
 
-    /// <summary>The picks, copies, names and ticked add-ons, as one text to compare with what was saved last.</summary>
-    private string PicksText(NpcChooserViewModel chooser) => string.Join("\n", chooser.Rows
-        .Where(r => r.IsChanged || r.HasCopy || r.CustomName != null)
-        .Select(r => $"{r.Entry.FormKey}={(r.Copy is { } c ? $"copy {c.From.Entry.FormKey} {c.Face}" : r.ChosenMod)}|{r.CustomName}")
-        .Concat(_main.Selections.AddOns.Select(a => "add-on " + a))
-        .Order(StringComparer.Ordinal));
-
-    /// <summary>NAM's game part, in a mod's SKSEPlugins folder or Data's.</summary>
-    private static bool HasNamSkse(GameSetup setup) =>
-        setup.Mods.Where(m => !m.IsGameDataFolder).Select(m => m.Path).Append(setup.DataFolder)
-            .Any(f => File.Exists(Path.Combine(f, "SKSE", "Plugins", "NpcAppearanceManager.dll")));
-
-    /// <summary>SKSE and Address Library, when NAM can't find them.</summary>
-    private IEnumerable<Requirement> MissingRequirements(GameSetup setup)
+    /// <summary>
+    /// What you set (picks, copies, names, teal and red mods, ticked add-ons, options), as one text to compare with what was
+    /// saved last. Never what the game would show (that depends on the profile's mods): switching profiles changes nothing.
+    /// </summary>
+    private string PicksText()
     {
-        var loaders = new[] { "skse64_loader.exe", "sksevr_loader.exe" };
-        if (!loaders.Any(l => File.Exists(Path.Combine(setup.GameFolder, l))))
-            yield return new Requirement("SKSE", "https://skse.silverlock.org/", ShowMessage);
-
-        var folders = setup.Mods.Where(m => !m.IsGameDataFolder).Select(m => m.Path).Append(setup.DataFolder);
-        bool hasAddressLibrary = folders.Any(f =>
-        {
-            var plugins = Path.Combine(f, "SKSE", "Plugins");
-            try { return Directory.Exists(plugins) && Directory.EnumerateFiles(plugins, "version*.bin").Any(); }
-            catch { return false; }
-        });
-        if (!hasAddressLibrary)
-            yield return new Requirement("Address Library", "https://www.nexusmods.com/skyrimspecialedition/mods/32444", ShowMessage);
+        var s = _main.Selections;
+        return string.Join("\n", s.Choices.Select(p => $"pick {p.Key}={p.Value}")
+        .Concat(s.Copies.Select(c => $"copy {c.Key}={c.Value.From} {c.Value.Face}"))
+        .Concat(s.Names.Select(n => $"name {n.Key}={n.Value}"))
+        .Concat(s.UseMods.Select((m, i) => $"use {i:D4} {m}"))
+        .Concat(s.DontUseMods.Select(m => "don't use " + m))
+        .Concat(s.AddOns.Select(a => "add-on " + a))
+        .Concat(s.OwnSkinMods.Select(m => "own skin " + m))
+        .Concat(_main.Settings.ExcludeHeight ? ["exclude height"] : [])
+        .Order(StringComparer.Ordinal));
     }
+
+    /// <summary>The NPCs you set (amber picks, teal faces and copies): Save writes them whatever the game shows now.</summary>
+    private HashSet<Mutagen.Bethesda.Plugins.FormKey> YourNpcs(NpcChooserViewModel chooser) =>
+        chooser.Rows.Where(r => chooser.CanSaveFace(r) && r.IsSet).Select(r => r.Entry.FormKey).ToHashSet();
+
+    /// <summary>
+    /// NPCs a "Don't use" mod has a face for that you didn't set: each of their other faces, highest priority first, with
+    /// its mod's folder name, and their original last (""). In game the game part uses the highest one that's on in the
+    /// profile being played, never what's on now.
+    /// </summary>
+    private Dictionary<Mutagen.Bethesda.Plugins.FormKey, IReadOnlyList<(Core.Scanning.NpcLook Look, string Mod)>> NextInLine(NpcChooserViewModel chooser)
+    {
+        var red = _main.Selections.DontUseMods.ToHashSet();
+        var result = new Dictionary<Mutagen.Bethesda.Plugins.FormKey, IReadOnlyList<(Core.Scanning.NpcLook, string)>>();
+        if (red.Count == 0) return result;
+        foreach (var row in chooser.Rows)
+        {
+            var entry = row.Entry;
+            if (!chooser.CanSaveFace(row) || row.IsSet || !entry.Looks.Any(l => red.Contains(l.ModName))) continue;
+            var faces = entry.Looks
+                .Where(l => l.Faces.HasNif && !red.Contains(l.ModName) && !l.IsOriginal && !l.Source.Mod.IsGameDataFolder && l != entry.Original)
+                .OrderByDescending(l => l.Source.Mod.Priority)
+                .Select(l => (l, Path.GetFileName(l.Source.Mod.Path.TrimEnd(Path.DirectorySeparatorChar))))
+                .ToList();
+            if (entry.Original is { Faces.HasNif: true } original) faces.Add((original, ""));
+            if (faces.Count > 0) result[entry.FormKey] = faces;
+        }
+        return result;
+    }
+
+    /// <summary>"Use own skin": the NPCs it can be for (amber picks, teal faces and copies); Save uses it for those whose face mod is ticked.</summary>
+    private static HashSet<Mutagen.Bethesda.Plugins.FormKey> OwnSkinNpcs(NpcChooserViewModel chooser) =>
+        chooser.Rows.Where(r => chooser.CanSaveFace(r) && r.IsSet).Select(r => r.Entry.FormKey).ToHashSet();
 
     /// <summary>The line above Save.</summary>
     private void ShowMessage(string message) => SavedMessage = message;
@@ -347,22 +398,31 @@ public partial class BuildViewModel : ObservableObject
         if (setup == null || chooser == null || _main.Index == null || chooser.OnlinePicks().Count > 0 || chooser.MissingPicks().Count > 0) return;
 
         chooser.SaveChoices();
+        NamLog.Run("Save started");
+        SetupLog.Settings(_main.Settings);
+        SetupLog.ModList(setup);
         IsSaving = true;
         SavedMessage = "";
         JustSaved = false;
-        ProgressText = "Looking for add-ons...";
+        LiveText.Set(this, "ProgressText", () => ProgressText = NamText.Get("Summary · Save / Looking for add-ons"));
         try
         {
             var choices = chooser.GetChoices();
             var index = _main.Index!;
             var preScan = _main.PreScan;
+            var ownSkin = OwnSkinNpcs(chooser);
+            var ownSkinMods = _main.Selections.OwnSkinMods.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // The old "Use own skin" checkbox, before any Save checked the faces: every face mod, as it was.
+            if (_main.Settings.UseOwnSkin) ownSkinMods.UnionWith(MainViewModel.OwnSkinFaces(chooser).Select(f => f.Mod));
+            var ownSkinKnown = new Dictionary<string, OwnSkinFit>(_main.Selections.OwnSkinChecked, StringComparer.OrdinalIgnoreCase);
+            var yours = YourNpcs(chooser);
             // Only the faces that get written have add-ons to ask about, not every NPC's face as it is now.
             var clock = Stopwatch.StartNew();
-            var addOns = await Task.Run(() => AddOnScan.Find(setup, preScan, index, PicksWriter.PicksToWrite(index, choices)));
+            var addOns = await Task.Run(() => AddOnScan.Find(setup, preScan, index, PicksWriter.PicksToWrite(index, choices, yours: yours)));
             NamLog.Write($"Save: add-on check took {clock.Elapsed.TotalSeconds:0.00} s.");
 
             var selections = _main.Selections;
-            var progress = new Progress<string>(m => ProgressText = m);
+            var progress = new Progress<string>(m => LiveText.Set(this, "ProgressText", () => ProgressText = m));
             PicksRequest Request() => new()
             {
                 Setup = setup,
@@ -374,16 +434,22 @@ public partial class BuildViewModel : ObservableObject
                 AddOnTicks = selections.AddOns.ToHashSet(StringComparer.OrdinalIgnoreCase),
                 AddOnsAsked = selections.AddOnsAsked.ToHashSet(StringComparer.OrdinalIgnoreCase),
                 Mods = preScan,
+                OwnSkin = ownSkin,
+                OwnSkinMods = ownSkinMods,
+                OwnSkinKnown = ownSkinKnown,
+                Yours = yours,
+                NextInLine = NextInLine(chooser),
+                ExcludeHeight = _main.Settings.ExcludeHeight,
             };
 
-            ProgressText = "Saving...";
+            LiveText.Set(this, "ProgressText", () => ProgressText = NamText.Get("Summary · Save / Saving"));
             var report = await Task.Run(() => PicksWriter.Write(Request(), progress));
 
             // Add-ons NAM can't link to their face mod, not asked about before: you say which to use, then it saves.
             if (report.Questions.Count > 0)
             {
                 foreach (var why in Grouped(report.Warnings.Where(w => w.StartsWith("Asking whether", StringComparison.Ordinal)))) NamLog.Write("Save: " + why);
-                ProgressText = "";
+                LiveText.Set(this, "ProgressText", () => ProgressText = "");
                 var window = new AddOnsWindow(report.Questions, selections.AddOns) { Owner = Application.Current.MainWindow };
                 if (window.ShowDialog() != true) return;
                 var shown = report.Questions.SelectMany(g => g.AddOns.Select(a => AddOnScan.Key(g.FaceMod, a))).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -392,17 +458,22 @@ public partial class BuildViewModel : ObservableObject
                 selections.AddOnsAsked.RemoveAll(shown.Contains);
                 selections.AddOnsAsked.AddRange(shown);
                 _main.SaveSettings();
-                ProgressText = "Saving...";
-                report = await Task.Run(() => PicksWriter.Write(Request(), progress));
+                LiveText.Set(this, "ProgressText", () => ProgressText = NamText.Get("Summary · Save / Saving"));
+                // None ticked: what was worked out is already right. A ticked one changes what's served: worked out again.
+                if (report.Finish is { } finish && !window.Ticked.Any(shown.Contains)) await Task.Run(finish);
+                else report = await Task.Run(() => PicksWriter.Write(Request(), progress));
             }
             // Which answers get "Probably not an add-on" in Summary's "Add-ons".
             selections.AddOnsLikelyNot = report.LikelyNotAddOns.ToList();
+            // Which faces your skin fits, for Settings' "Use own skin" list.
+            foreach (var (face, fit) in report.OwnSkinChecked) selections.OwnSkinChecked[face] = fit;
+            _main.OwnSkinList(); // the old "Use own skin" checkbox ticks the listed mods now they're checked
             NamLog.Write($"Save: {report.NpcsChanged} faces picked, {report.FacesCopied} copied, {report.NpcsRenamed} renamed, " +
                          $"{report.FilesServed} files served, {report.FormsMade} forms made.");
             foreach (var warning in Grouped(report.Warnings.Where(w => !w.StartsWith("Asking whether", StringComparison.Ordinal)))) NamLog.Write("Save warning: " + warning);
             NamLog.Write("Save took " + string.Join(", ", report.Timings.Select(t => $"{t.Step} {t.Seconds:0.00} s")) + $" (meshes read {report.MeshesRead}, remembered {report.MeshesReused})");
 
-            _main.Selections.SavedPicks = PicksText(chooser);
+            _main.Selections.SavedPicks = PicksText();
             OnPropertyChanged(nameof(HasAddOnAnswers));
             _main.SaveSettings();
             HasUnsaved = false;
@@ -411,12 +482,12 @@ public partial class BuildViewModel : ObservableObject
         catch (Exception ex)
         {
             NamLog.Write("Save failed: " + ex);
-            MessageBox.Show(Application.Current.MainWindow!, "Saving failed:\n\n" + ex.Message, AppSettings.AppName,
+            Views.Message.Show(Application.Current.MainWindow!, NamText.Get("Summary · Save / Saving failed", ("error", ex.Message)), AppSettings.AppName,
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
-            ProgressText = "";
+            LiveText.Set(this, "ProgressText", () => ProgressText = "");
             IsSaving = false;
         }
     }

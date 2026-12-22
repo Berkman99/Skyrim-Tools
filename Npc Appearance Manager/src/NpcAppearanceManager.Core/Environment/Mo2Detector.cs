@@ -86,8 +86,7 @@ public static class Mo2Detector
                 pid = parent;
             }
         }
-        catch
-        {
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure);
             // Detection is best-effort; the caller falls back to other methods.
         }
         return null;

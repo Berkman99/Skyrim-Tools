@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using NpcAppearanceManager.App.Views;
 using NpcAppearanceManager.Core.Scanning;
 using NpcAppearanceManager.Core.Settings;
+using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.App.ViewModels;
 
@@ -22,8 +23,8 @@ public sealed class FavoriteViewModel(NpcRowViewModel row, string face, LookTile
     /// <summary>The NPC was renamed (or got its own name back): the card shows the new name.</summary>
     public void RefreshName() => OnPropertyChanged(nameof(Name));
 
-    /// <summary>Where the face comes from: a mod, "Skyrim Special Edition", or a FaceFinder mod you don't have.</summary>
-    public string Source => Tile.IsOnline ? $"{Tile.ModName} (not installed)" : Tile.ModName;
+    /// <summary>Where the face comes from: a mod, "Skyrim Special Edition", or a FaceFinder mod.</summary>
+    public string Source => Tile.ModName;
 }
 
 /// <summary>What a click on a favorite does for the NPC you have selected.</summary>
@@ -65,13 +66,18 @@ public partial class FavoritesViewModel : ObservableObject
     {
         _pictures?.Cancel();
         Items.Clear();
+        _notShown.Clear();
         var byKey = _chooser.Rows.ToDictionary(r => r.Entry.FormKey.ToString(), StringComparer.OrdinalIgnoreCase);
         foreach (var saved in _main.Selections.Favorites)
             if (byKey.TryGetValue(saved.From, out var row) && Make(row, _chooser.InstalledFaceOrSame(row, PickKeys.Load(saved.Face, row.Entry.Looks))) is { } favorite)
                 Items.Add(favorite);
+            else _notShown.Add(saved);
         LoadPictures();
         OnPropertyChanged(nameof(IsEmpty));
     }
+
+    // Favorites whose NPC or face isn't there now (its mod isn't installed): kept, and shown again once it is.
+    private readonly List<FaceCopy> _notShown = [];
 
     private FavoriteViewModel? Make(NpcRowViewModel row, string face) =>
         _chooser.FaceTile(row, face) is { IsUnavailable: false } tile ? new FavoriteViewModel(row, face, tile) : null;
@@ -112,7 +118,8 @@ public partial class FavoritesViewModel : ObservableObject
 
     private void Save()
     {
-        _main.Selections.Favorites = Items.Select(f => new FaceCopy { From = f.Row.Entry.FormKey.ToString(), Face = PickKeys.Save(f.Face, f.Row.Entry.Looks) }).ToList();
+        _main.Selections.Favorites = Items.Select(f => new FaceCopy { From = f.Row.Entry.FormKey.ToString(), Face = PickKeys.Save(f.Face, f.Row.Entry.Looks) })
+            .Concat(_notShown).ToList();
         _main.SaveSettings();
         _chooser.RefreshFavoriteMenus();
         OnPropertyChanged(nameof(IsEmpty));
@@ -140,9 +147,9 @@ public partial class FavoritesViewModel : ObservableObject
                 break;
 
             case FavoriteClick.AskToCopy:
-                if (!favorite.Tile.IsOnline && favorite.Row.CopyableLook(favorite.Face) == null)
+                if (!favorite.Tile.IsNotInstalled && favorite.Row.CopyableLook(favorite.Face) == null)
                 {
-                    MessageBox.Show(Application.Current.MainWindow!, "In the game this NPC gets a random face each time it appears, so there's no single face to copy.", AppSettings.AppName);
+                    Views.Message.Show(Application.Current.MainWindow!, NamText.Get("Pop-ups / Random face, nothing to copy"), AppSettings.AppName);
                     return;
                 }
                 var ask = new CopyFavoriteWindow(favorite, selected!) { Owner = Application.Current.MainWindow };

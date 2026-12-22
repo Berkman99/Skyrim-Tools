@@ -3,6 +3,7 @@ using System.Text.Json;
 using Mutagen.Bethesda.Plugins;
 using NpcAppearanceManager.Core.Environment;
 using NpcAppearanceManager.Core.Settings;
+using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.Core.Mugshots;
 
@@ -56,14 +57,30 @@ public sealed class FaceFinderCatalog
     }
 
     /// <summary>The installed mod a FaceFinder mod is: same Nexus id, or else the same name.</summary>
-    public static ModFolder? InstalledMod(FaceFinderMod mod, IEnumerable<ModFolder> installed)
+    public static ModFolder? InstalledMod(FaceFinderMod mod, IEnumerable<ModFolder> installed) => InstalledModFinder(installed)(mod);
+
+    /// <summary>
+    /// <see cref="InstalledMod"/> for many FaceFinder mods: your mods' names are read once, not again for each one.
+    /// </summary>
+    public static Func<FaceFinderMod, ModFolder?> InstalledModFinder(IEnumerable<ModFolder> installed)
     {
-        var list = installed as IReadOnlyCollection<ModFolder> ?? installed.ToList();
-        if (mod.NexusId is { } nexus && list.FirstOrDefault(m => m.NexusId == nexus) is { } byId) return byId;
-        var name = Normalize(mod.Name);
-        // No manager: a plugin named like the mod ("Bijin Warmaidens.esp").
-        return list.FirstOrDefault(m => Normalize(m.Name) == name) ??
-               list.FirstOrDefault(m => m.IsGameDataFolder && Normalize(Path.GetFileNameWithoutExtension(m.Name)) == name);
+        // The first of your mods with that Nexus id or name wins, in the order the mods are listed.
+        var byId = new Dictionary<int, ModFolder>();
+        var byName = new Dictionary<string, ModFolder>();
+        var byPlugin = new Dictionary<string, ModFolder>();
+        foreach (var m in installed)
+        {
+            if (m.NexusId is { } id) byId.TryAdd(id, m);
+            byName.TryAdd(Normalize(m.Name), m);
+            // No manager: a plugin named like the mod ("Bijin Warmaidens.esp").
+            if (m.IsGameDataFolder) byPlugin.TryAdd(Normalize(Path.GetFileNameWithoutExtension(m.Name)), m);
+        }
+        return mod =>
+        {
+            if (mod.NexusId is { } nexus && byId.TryGetValue(nexus, out var found)) return found;
+            var name = Normalize(mod.Name);
+            return byName.GetValueOrDefault(name) ?? byPlugin.GetValueOrDefault(name);
+        };
     }
 
     /// <summary>
@@ -110,7 +127,7 @@ public sealed class FaceFinderCatalog
             using var stream = File.OpenRead(FilePath);
             return JsonSerializer.Deserialize<FaceFinderCatalog>(stream, Json);
         }
-        catch { return null; }
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure); return null; }
     }
 
     public void Save()
@@ -129,7 +146,7 @@ public sealed class FaceFinderCatalog
     {
         var client = new FaceFinderClient();
         var mods = await client.GetModsAsync(ct);
-        if (mods.Count == 0) throw new InvalidOperationException("FaceFinder didn't answer. Check your internet connection and try again.");
+        if (mods.Count == 0) throw new InvalidOperationException(NamText.Get("Settings · Mugshots / FaceFinder no answer"));
         var faces = new List<FaceFinderFace>();
         int done = 0;
         progress?.Report((0, mods.Count));

@@ -3,6 +3,7 @@ using Mutagen.Bethesda.Installs;
 using Mutagen.Bethesda.Plugins;
 using Noggog;
 using NpcAppearanceManager.Core.Build;
+using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.Core.Environment;
 
@@ -51,8 +52,8 @@ public sealed class ModFolder
                 return int.TryParse(line[6..].Trim(), out var id) && id > 0 ? id : null;
             }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (IOException failure) { Core.Logging.NamLog.Failed(failure); }
+        catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
         return null;
     }
 
@@ -140,16 +141,16 @@ public sealed class GameSetup
     public static GameSetup FromMo2(Mo2Instance instance, string? profile, string howFound, string? gameFolderSetting = null)
     {
         profile ??= instance.SelectedProfile ?? instance.ListProfiles().FirstOrDefault()
-            ?? throw new InvalidOperationException("This Mod Organizer 2 instance has no profiles.");
+            ?? throw new InvalidOperationException(NamText.Get("Settings / MO2 has no profiles"));
         var profileDir = instance.ProfileDirectory(profile);
         if (!Directory.Exists(profileDir))
-            throw new DirectoryNotFoundException($"MO2 profile folder not found: {profileDir}");
+            throw new DirectoryNotFoundException(NamText.Get("Settings / MO2 profile folder missing", ("folder", profileDir)));
 
         // MO2's own game folder first (it's the one MO2 runs); the Settings box is for when MO2 doesn't have one.
         var gameFolder = instance.GamePath
             ?? (!string.IsNullOrWhiteSpace(gameFolderSetting) && Directory.Exists(gameFolderSetting) ? gameFolderSetting : null)
             ?? FindGameFolder()
-            ?? throw new InvalidOperationException("Could not find the Skyrim Special Edition folder from Mod Organizer 2.");
+            ?? throw new InvalidOperationException(NamText.Get("Settings / No Skyrim folder from MO2"));
 
         var entries = ProfileFiles.ReadModList(profileDir)
             .Where(m => m.State != ModListState.Unmanaged).ToList();
@@ -173,6 +174,25 @@ public sealed class GameSetup
                 OptionalPlugins = ListOptionalPlugins(path),
             });
         }
+
+        // A mod folder MO2's list doesn't have yet (put back or added while MO2 is open: MO2 adds it, off, when it
+        // refreshes): installed all the same, so it counts, off and below every other mod, as MO2 will show it.
+        var listed = entries.Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(instance.ModsDirectory))
+            foreach (var path in Directory.GetDirectories(instance.ModsDirectory))
+            {
+                var name = System.IO.Path.GetFileName(path);
+                if (listed.Contains(name) || name.EndsWith("_separator", StringComparison.OrdinalIgnoreCase) || OutputMarker.IsOutputFolder(path)) continue;
+                all.Add(new ModFolder
+                {
+                    Name = name,
+                    Path = path,
+                    Priority = 0,
+                    IsEnabled = false,
+                    TopLevelFiles = ListTopLevelFiles(path),
+                    OptionalPlugins = ListOptionalPlugins(path),
+                });
+            }
 
         var setup = new GameSetup
         {
@@ -219,7 +239,7 @@ public sealed class GameSetup
     public static GameSetup FromVortex(string gameFolder, string howFound)
     {
         var deployment = Vortex.ReadDeployment(gameFolder)
-            ?? throw new InvalidOperationException("Vortex hasn't deployed any mods to this Skyrim game folder yet. Deploy your mods in Vortex once, then NAM finds them.");
+            ?? throw new InvalidOperationException(NamText.Get("Settings / Vortex not deployed, full"));
         var deployed = deployment.Files.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var folders = Directory.GetDirectories(deployment.StagingPath)
             .Where(d => !System.IO.Path.GetFileName(d).StartsWith("__", StringComparison.Ordinal)).ToList();
@@ -406,7 +426,7 @@ public sealed class GameSetup
     internal static IReadOnlyList<string> ListTopLevelFiles(string dir)
     {
         try { return Directory.GetFiles(dir).Select(System.IO.Path.GetFileName).OfType<string>().ToList(); }
-        catch (IOException) { return []; }
-        catch (UnauthorizedAccessException) { return []; }
+        catch (IOException failure) { Core.Logging.NamLog.Failed(failure); return []; }
+        catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); return []; }
     }
 }

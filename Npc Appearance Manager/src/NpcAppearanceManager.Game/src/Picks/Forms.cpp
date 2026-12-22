@@ -1,4 +1,4 @@
-#include "PCH.h"
+﻿#include "PCH.h"
 
 #include "Picks/Forms.h"
 
@@ -33,6 +33,7 @@ namespace NAM::Forms
             try {
                 local = static_cast<std::uint32_t>(std::stoul(id, nullptr, 16));
             } catch (...) {
+                SKSE::log::warn("Picks list: \"{}\" isn't a form ID: left out.", a_text);
                 return nullptr;
             }
             const auto plugin = std::string{ a_text.substr(tilde + 1) };

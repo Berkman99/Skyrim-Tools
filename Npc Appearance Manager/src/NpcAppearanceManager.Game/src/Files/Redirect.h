@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 namespace NAM::Files::Redirect
 {
@@ -19,11 +19,18 @@ namespace NAM::Files::Redirect
     /// A listed game path whose file wasn't found (its mod was removed, or renamed and not found by its Nexus ID).
     bool IsMissing(std::string_view a_gamePath);
 
-    /// A mod that's off in the profile being played (false when NAM can't tell which mods are on).
-    bool IsModOff(std::string_view a_mod);
+    /// A [[files]] or [[looks]] entry to use: any but a face next in line ("choice") whose mod isn't the one chosen for
+    /// its NPC, the highest mod that's on in the profile being played (the NPC's original, "", when none is).
+    bool IsChosen(const toml::table& a_entry);
 
-    /// Opens every served path through the game's own loader and compares it with its source. Logs the failures and a count.
-    void SelfCheck();
+    /// For NAM.log: which face a next-in-line entry's NPC gets ("the face from X", "its original face").
+    std::string ChosenFor(const toml::table& a_entry);
+
+    /// For NAM.log: what NAM does with a listed file and why ("served from ...", "missing: ...").
+    std::string Outcome(std::string_view a_gamePath);
+
+    /// Where NAM serves a listed file from: the loose file, or "archive|path inside it"; empty when it isn't listed.
+    std::wstring ServedFrom(std::string_view a_gamePath);
 
     /// The game has opened this listed file from NAM since it started (it asks for a face file the first time it loads it).
     bool WasServed(std::string_view a_gamePath);

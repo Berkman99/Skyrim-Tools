@@ -16,7 +16,7 @@ public static class BsaFolderReader
     public static IReadOnlyList<Folder>? TryRead(string path)
     {
         try { return Read(path); }
-        catch { return null; }
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure); return null; }
     }
 
     public static IReadOnlyList<Folder>? Read(string path)

@@ -1,6 +1,8 @@
-#include "PCH.h"
+﻿#include "PCH.h"
 
 #include "Files/Redirect.h"
+#include "Log/FileSink.h"
+#include "Log/Record.h"
 #include "Log/Trail.h"
 #include "Picks/Picks.h"
 #include "Picks/Voices.h"
@@ -25,20 +27,31 @@ namespace
         if (!file) {
             return;
         }
-        std::shared_ptr<spdlog::sinks::basic_file_sink_mt> sink;
+        std::string trimFailed;
         try {
-            sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(file->string(), false);
+            NAM::Log::Trim(*file);
+        } catch (const std::exception& e) {
+            trimFailed = e.what();  // written once NAM.log is open
         } catch (...) {
-            return;
+            trimFailed = "unknown error";  // written once NAM.log is open
         }
-        auto log = std::make_shared<spdlog::logger>("NAM", std::move(sink));
+        std::shared_ptr<NAM::Log::FileSink> sink;
+        try {
+            sink = std::make_shared<NAM::Log::FileSink>(*file);
+        } catch (...) {
+            return;  // expected: NAM.log can't be opened (another program holds it), so there's nowhere to write this
+        }
+        auto log = std::make_shared<spdlog::logger>("NAM", spdlog::sinks_init_list{ std::move(sink), NAM::Record::CaptureSink() });
         log->set_level(spdlog::level::info);
         log->flush_on(spdlog::level::info);
         spdlog::set_default_logger(std::move(log));
-        spdlog::set_pattern("[%Y-%m-%d %H:%M:%S] [game] %v");
+        spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [game] %v");  // milliseconds: to compare with other mods' logs
         // Which Skyrim and SKSE, for bug reports.
         SKSE::log::info("==== Skyrim {} started · SKSE {} ====", REL::Module::get().version().string("."sv),
             REL::Version::unpack(a_skse->SKSEVersion()).string("."sv));
+        if (!trimFailed.empty()) {
+            SKSE::log::warn("Couldn't shorten NAM.log: {}", trimFailed);
+        }
     }
 
     consteval SKSE::PluginVersionData VersionData()
@@ -73,6 +86,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
     if (const auto file = LogFile()) {
         NAM::Trail::Start(file->parent_path());
     }
+    NAM::Record::Preload();
 
     // Each step says when it starts, so the last line before a crash names the step it happened in.
     SKSE::AllocTrampoline(1 << 6);

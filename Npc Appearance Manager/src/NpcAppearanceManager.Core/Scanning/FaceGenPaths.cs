@@ -33,7 +33,7 @@ public static class FaceGenPaths
     {
         if (!TryParseId(id8, out var id)) return null;
         try { return new FormKey(ModKey.FromFileName(plugin), id & 0x00FFFFFF); }
-        catch { return null; }
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure); return null; }
     }
 
     /// <summary>

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
@@ -9,6 +9,8 @@ using Mutagen.Bethesda.Skyrim;
 using NpcAppearanceManager.Core.Environment;
 using NpcAppearanceManager.Core.Logging;
 using NpcAppearanceManager.Core.Scanning;
+using NpcAppearanceManager.Core.Settings;
+using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.Core.Build;
 
@@ -34,6 +36,34 @@ public sealed class PicksRequest
 
     /// <summary>The mods as NAM read them (their plugins and masters), to tell which face mod an add-on belongs to.</summary>
     public IReadOnlyList<ModSummary> Mods { get; init; } = [];
+
+    /// <summary>
+    /// "Use own skin": the NPCs it can be for (your picks, teal faces and copies; null: none). Those whose face mod is in
+    /// <see cref="OwnSkinMods"/> get the game's normal face and body skin instead of their face mod's, where it fits.
+    /// </summary>
+    public IReadOnlySet<FormKey>? OwnSkin { get; init; }
+
+    /// <summary>"Use own skin": the face mods ticked for it in Settings.</summary>
+    public IReadOnlySet<string> OwnSkinMods { get; init; } = new HashSet<string>();
+
+    /// <summary>What earlier Saves found, by <see cref="OwnSkinKey"/>. A face whose mod isn't ticked is only checked when it isn't known yet.</summary>
+    public IReadOnlyDictionary<string, OwnSkinFit> OwnSkinKnown { get; init; } = new Dictionary<string, OwnSkinFit>();
+
+    /// <summary>How "Use own skin" remembers a face: its mod and its NPC ("mod|NPC").</summary>
+    public static string OwnSkinKey(string mod, FormKey npc) => mod + "|" + npc;
+
+    /// <summary>The NPCs you set (picks, teal mods' faces, copies): always written, whatever the game shows now.</summary>
+    public IReadOnlySet<FormKey>? Yours { get; init; }
+
+    /// <summary>
+    /// NPCs a "Don't use" mod has a face for (not set by you): each of their other faces, highest priority first, with
+    /// its mod's folder name ("" for the NPC's original, always there). All are written; in game the game part uses the
+    /// one from the highest mod that's on in the profile being played, so a Save is the same in every profile.
+    /// </summary>
+    public IReadOnlyDictionary<FormKey, IReadOnlyList<(NpcLook Look, string Mod)>>? NextInLine { get; init; }
+
+    /// <summary>"Exclude height": no height is written, so picked NPCs keep the one they have in the game.</summary>
+    public bool ExcludeHeight { get; init; }
 }
 
 public sealed class PicksReport
@@ -45,6 +75,9 @@ public sealed class PicksReport
     public int FormsMade { get; set; }
     public List<string> Warnings { get; } = [];
 
+    /// <summary>"Use own skin": what this Save found for each face it checked, by <see cref="PicksRequest.OwnSkinKey"/>.</summary>
+    public Dictionary<string, OwnSkinFit> OwnSkinChecked { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>How long each part of Save took, for NAM.log.</summary>
     public List<(string Step, double Seconds)> Timings { get; } = [];
 
@@ -52,8 +85,12 @@ public sealed class PicksReport
     public int MeshesRead { get; set; }
     public int MeshesReused { get; set; }
 
-    /// <summary>Add-ons Save hasn't asked about yet, by face mod: nothing was written; ask, then save again.</summary>
+    /// <summary>Add-ons Save hasn't asked about yet, by face mod: nothing was written; ask, then <see cref="Finish"/> (none
+    /// ticked) or save again.</summary>
     public List<AddOnGroup> Questions { get; } = [];
+
+    /// <summary>With <see cref="Questions"/>: writes the list as worked out, each add-on asked about left out.</summary>
+    public Action? Finish { get; set; }
 
     /// <summary>Every add-on looked at that looks like another face mod's face ("face mod|add-on"), asked about or not.</summary>
     public HashSet<string> LikelyNotAddOns { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -64,8 +101,8 @@ public sealed class PicksReport
 /// list holds the face files to load (straight from the picked mod: its loose files, or files inside its archives, which
 /// the game part reads from there) and the look values of the record that goes with that face. The head parts, skins and
 /// the like a face takes from its own mod are described too, with the files they use served from that mod, so the face
-/// still works when the mod is turned off after Save (the game part makes what isn't in the game). A face file from an
-/// add-on carries the face mod's own file too, which the game part uses when the add-on is turned off.
+/// still works when the mod is turned off after Save (the game part makes what isn't in the game). Which mods
+/// are on doesn't matter.
 /// Nothing is written for an NPC whose pick is what the game shows anyway.
 /// </summary>
 public static class PicksWriter
@@ -85,26 +122,37 @@ public static class PicksWriter
         Directory.CreateDirectory(request.SavedFolder);
         NifCache.Begin(request.SavedFolder); // meshes read by earlier Saves aren't read again
 
-        // NPCs to write: picks that differ from what the game shows, copies, and renames.
+        // NPCs to write: everything you set, and of the others those that differ from what the game shows.
         var entries = request.Index.Npcs.ToDictionary(n => n.FormKey);
-        var picks = PicksToWrite(request.Index, request.Choices, report.Warnings);
+        var picks = PicksToWrite(request.Index, request.Choices, report.Warnings, request.Yours);
+        // Each face written: the picks, then every face next in line of a "Don't use" mod's NPCs (tagged with its mod).
+        var work = new List<(FormKey Npc, NpcLook Look, string? Mod)>();
+        foreach (var npc in request.NextInLine?.Keys ?? []) picks.Remove(npc);
+        work.AddRange(picks.Select(p => (p.Key, p.Value, (string?)null)));
+        foreach (var (npc, faces) in request.NextInLine ?? new Dictionary<FormKey, IReadOnlyList<(NpcLook, string)>>())
+            work.AddRange(faces.Select(f => (npc, f.Look, (string?)f.Mod)));
+        var written = work.Select(w => w.Look).ToList();
+        // "Use own skin" faces are written once and kept while in use: those this Save's list doesn't use are deleted once
+        // it's written (with it off, none are left).
+        var ownSkinFolder = Path.Combine(request.SavedFolder, OwnSkin.FolderName);
+        var ownSkinUsed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Took("picks");
 
         // Plugins: the load order, plus those of disabled mods faces are picked from, and the unchecked plugins with NPCs
         // of every other mod, enabled or disabled (an add-on's plugin counts either way, as face mods' do). Only read, for
         // their records.
-        progress?.Report("Opening the load order...");
+        progress?.Report(NamText.Get("Summary · Save / Reading plugins"));
         bool InGame(ModKey plugin) => setup.IsActive(plugin.FileName);
         // The mods faces are picked from whose plugins aren't in the game: a disabled mod, or an enabled one with its plugin
         // unchecked (only those plugins). Both are read the same way.
-        var disabledMods = picks.Values.Select(l => l.Source).Distinct()
+        var disabledMods = written.Select(l => l.Source).Distinct()
             .Select(s => !s.Mod.IsEnabled ? s : s.Mod.IsGameDataFolder ? null : new ModSummary
             {
                 Mod = s.Mod, Kind = s.Kind, FaceFileCount = s.FaceFileCount, FacesInArchives = s.FacesInArchives, FacePlugins = s.FacePlugins,
                 Plugins = s.Plugins.Where(p => !InGame(ModKey.FromFileName(p.FileName))).ToList(),
             })
             .OfType<ModSummary>().Where(s => !s.Mod.IsEnabled || s.Plugins.Count > 0).ToList();
-        var pickedMods = picks.Values.Select(l => l.Source.Mod.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pickedMods = written.Select(l => l.Source.Mod.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var uncheckedAddOns = request.Mods.Where(m => !m.Mod.IsGameDataFolder && !pickedMods.Contains(m.Mod.Path))
             .Select(m => new ModSummary
             {
@@ -115,7 +163,7 @@ public static class PicksWriter
         // The plugins the picked faces' plugins are built on (their masters, and theirs), other than the game's own: the
         // eyes, hair, skins and their files a face takes from them come from the installed mod that has the plugin, on
         // or off, the same as from the face mod (a resource mod needn't stay on). Found by plugin, never by mod name.
-        var resources = Resources(picks.Values.Select(l => l.Source).Where(s => !s.Mod.IsGameDataFolder).Distinct(), request.Mods, setup);
+        var resources = Resources(written.Select(l => l.Source).Where(s => !s.Mod.IsGameDataFolder).Distinct(), request.Mods, setup);
         var resourcePlugins = resources.Keys.ToHashSet();
         var resourceMods = resources.Values.DistinctBy(m => m.Mod.Path).OrderByDescending(m => m.Mod.Priority).ToList();
         // Those of a mod that's off are read like a disabled face mod's (only the plugins a face needs).
@@ -129,7 +177,7 @@ public static class PicksWriter
             .Where(m => !pickedMods.Contains(m.Mod.Path)).ToList();
         // A face copied from an NPC whose own mod is off: that NPC's plugin, from the installed mod that has it, is read
         // too (a face without a plugin of its own takes the NPC's record from there).
-        var npcOwners = picks.Values.Select(l => l.FaceNpc.ModKey).Where(k => !InGame(k)).Distinct()
+        var npcOwners = written.Select(l => l.FaceNpc.ModKey).Where(k => !InGame(k)).Distinct()
             .Select(k => (Plugin: k, Mod: request.Mods.Where(m => !m.Mod.IsGameDataFolder && m.Plugins.Any(p => p.FileName.Equals(k.FileName.String, StringComparison.OrdinalIgnoreCase)))
                 .OrderByDescending(m => m.Mod.Priority).FirstOrDefault()))
             .Where(x => x.Mod != null && !pickedMods.Contains(x.Mod.Mod.Path))
@@ -197,12 +245,17 @@ public static class PicksWriter
         // Files the game itself has: in its own archives, or loose in its Data folder (shared by every NPC, so left
         // alone). With Mod Organizer, Data shows the enabled mods' files and archives too, and with Vortex it holds
         // their deployed files: those are the mods', not the game's.
-        var pickedFolders = picks.Values.Select(l => l.Source.Mod.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pickedFolders = written.Select(l => l.Source.Mod.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var modArchives = setup.AllMods.Where(m => !m.IsGameDataFolder).SelectMany(m => m.Archives).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var gameArchives = GameArchiveFiles(setup, modArchives);
         var deployed = setup.IsVortex ? Vortex.ReadDeployment(setup.GameFolder)?.Files : null;
         bool GameHas(string path) => gameArchives.Contains(path)
             || (!setup.IsMo2 && File.Exists(Path.Combine(setup.DataFolder, path)) && deployed?.ContainsKey(path) != true);
+        // A file in the game's own archives (a race's head mesh, say), or null.
+        var gameFiles = new Dictionary<string, Source?>(StringComparer.OrdinalIgnoreCase);
+        Source? GameFile(string path) => gameFiles.TryGetValue(path, out var found) ? found : gameFiles[path] = !gameArchives.Contains(path) ? null
+            : Directory.EnumerateFiles(setup.DataFolder, "*.bsa").Where(a => !modArchives.Contains(Path.GetFileName(a)))
+                .Where(a => ArchiveHelper.Find(a, path) != null).Select(a => new Source(null, a, path)).LastOrDefault();
 
         // The mods no face is picked from (enabled or disabled), highest priority first: one that has a file of a picked
         // face's (a skin mod for the face mod, say) is an add-on for it. A loose file wins over any archive's, as in the game.
@@ -211,16 +264,88 @@ public static class PicksWriter
         // file only in the mods that have its folder (thousands of mods, hundreds of files).
         // What's found is remembered for the next Save (for every mod, so picking from another mod doesn't start over).
         var index = ModFileIndex.For(setup);
+        index.BeginSave();
+        ModFileIndex.LookupSeconds = 0;
+        ModFileIndex.Lookups = 0;
         var isOther = otherMods.Select(m => m.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Source? OtherModWith(string path)
         {
-            if (index.FoldersWith(Path.GetDirectoryName(path) ?? "").FirstOrDefault(f => isOther.Contains(f) && File.Exists(Path.Combine(f, path))) is { } folder)
+            if (index.FoldersWith(Path.GetDirectoryName(path) ?? "").FirstOrDefault(f => isOther.Contains(f) && index.HasFile(f, path)) is { } folder)
                 return new Source(Path.Combine(folder, path), null, path);
             return index.InArchives(path).FirstOrDefault(a => isOther.Contains(a.Mod)).Source;
         }
+        // Which mod the game takes a file from with your mod list: the enabled mod with the highest priority that has it
+        // loose, else the archives (yours or the game's), as NAM.log's game part names them. Null: none has it.
+        var modByPath = setup.AllMods.GroupBy(m => m.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var winners = new Dictionary<string, (string Who, Source File)?>(StringComparer.OrdinalIgnoreCase);
+        (string Who, Source File)? WinnerOf(string path)
+        {
+            if (winners.TryGetValue(path, out var known)) return known;
+            (string Who, Source File)? found = null;
+            var loose = index.FoldersWith(Path.GetDirectoryName(path) ?? "").Where(f => index.HasFile(f, path))
+                .Select(f => modByPath.GetValueOrDefault(f)).OfType<ModFolder>().Where(m => m.IsEnabled && !m.IsGameDataFolder).MaxBy(m => m.Priority);
+            if (loose != null) found = (loose.Name, new Source(Path.Combine(loose.Path, path), null, path));
+            else if (File.Exists(Path.Combine(setup.DataFolder, path)) && !setup.IsMo2) found = ("Skyrim's Data folder", new Source(Path.Combine(setup.DataFolder, path), null, path));
+            else if ((index.InArchives(path).Where(a => modByPath.GetValueOrDefault(a.Mod)?.IsEnabled == true).Select(a => a.Source).LastOrDefault() ?? GameFile(path)) is { } archived)
+                found = ("the game's archives", archived);
+            return winners[path] = found;
+        }
+        // The textures a body mesh is drawn with, read once per Save.
+        var bodyMeshTextures = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        // Its body as the game draws it: the pieces of its body skin (its own, its face's, or its race's) for its race and
+        // sex, every texture they're drawn with, and the mod each comes from with your mod list.
+        // planned: the files this NPC's Save already lists with where they come from (NAM serves them from the face's mods).
+        List<string> BodyFiles(IFormLinkGetter<IArmorGetter> worn, FormKey raceKey, bool female, RecordView records, IReadOnlySet<string> planned,
+            IReadOnlyList<FormKey>? fitRaces = null)
+        {
+            var lines = new List<string>();
+            if (!records.TryResolve<IRaceGetter>(raceKey, out var race)) return lines;
+            var skinKey = !worn.IsNull ? worn.FormKey : race.Skin.FormKey;
+            if (skinKey.IsNull || !records.TryResolve<IArmorGetter>(skinKey, out var skin)) return lines;
+            var races = new HashSet<FormKey> { raceKey };
+            if (!race.ArmorRace.IsNull) races.Add(race.ArmorRace.FormKey);
+            // A face's own body skin made for another race: the game part fits its pieces to this race, as it does in game.
+            bool Fits(IArmorAddonGetter piece, IReadOnlySet<FormKey> to) => to.Contains(piece.Race.FormKey) || piece.AdditionalRaces.Any(r => to.Contains(r.FormKey));
+            if (fitRaces is { Count: > 0 }
+                && !skin.Armature.Any(a => records.TryResolve<IArmorAddonGetter>(a.FormKey, out var piece) && Fits(piece, races)))
+                races.UnionWith(fitRaces);
+            var textures = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            var pieces = new List<string> { $"body skin: {skinKey}" };
+            foreach (var link in skin.Armature)
+            {
+                if (!records.TryResolve<IArmorAddonGetter>(link.FormKey, out var addon)) continue;
+                if (!races.Contains(addon.Race.FormKey) && !addon.AdditionalRaces.Any(r => races.Contains(r.FormKey))) continue;
+                var own = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+                var mesh = "";
+                if ((female ? addon.WorldModel?.Female : addon.WorldModel?.Male)?.File.DataRelativePath.Path is { Length: > 0 } model)
+                {
+                    mesh = NifTextures.NormalizeDataPath(model);
+                    if (!mesh.StartsWith(@"meshes\", StringComparison.OrdinalIgnoreCase)) mesh = @"meshes\" + mesh;
+                    if (!bodyMeshTextures.TryGetValue(mesh, out var named))
+                        bodyMeshTextures[mesh] = named = WinnerOf(mesh) is { } nif ? nif.File.Read(NifTextures.Read) ?? [] : [];
+                    own.UnionWith(named.Where(t => !t.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)));
+                    // The mesh goes in the list of its files with their mods, as its textures do.
+                    textures.Add(mesh);
+                }
+                var set = female ? addon.SkinTexture?.Female : addon.SkinTexture?.Male;
+                if (set is { IsNull: false } && records.TryResolve<ITextureSetGetter>(set.FormKey, out var textureSet))
+                    foreach (var asset in textureSet.EnumerateAssetLinks(AssetLinkQuery.Listed)) own.Add(NifTextures.Normalize(asset.DataRelativePath.Path));
+                textures.UnionWith(own);
+                // The slots it fills (30 + the flag's place), the mesh and every texture it's drawn with.
+                var flags = (uint)(addon.BodyTemplate?.FirstPersonFlags ?? 0);
+                var slots = Enumerable.Range(0, 32).Where(i => (flags & (1u << i)) != 0).Select(i => (30 + i).ToString());
+                pieces.Add($"body piece: {addon.FormKey}; slots {string.Join(" ", slots)}; mesh {mesh}; textures {string.Join(", ", own)}");
+            }
+            textures.RemoveWhere(planned.Contains);
+            foreach (var group in textures.GroupBy(t => WinnerOf(t)?.Who))
+                lines.AddRange(group.Key != null ? [$"body: from {group.Key}: {string.Join(", ", group)}"]
+                    : group.Select(t => $"body: no mod that's on has: {Path.GetFileName(t)}: {t}"));
+            lines.AddRange(pieces);
+            return lines;
+        }
         // A file the game, or any installed mod (on or off, loose or in its archives), has.
         bool AnyoneHas(string path) => GameHas(path) || File.Exists(Path.Combine(setup.DataFolder, path))
-            || index.FoldersWith(Path.GetDirectoryName(path) ?? "").Any(f => File.Exists(Path.Combine(f, path)))
+            || index.FoldersWith(Path.GetDirectoryName(path) ?? "").Any(f => index.HasFile(f, path))
             || index.InArchives(path).Count > 0;
         // Which add-ons count, whatever they change (face files, other files, or the look on the NPC's record): one
         // above its face mod that you ticked. Every other is asked about once; then nothing is written until you've
@@ -286,20 +411,19 @@ public static class PicksWriter
             return false;
         }
         bool UsesFile(ModSummary face, FormKey npc, Source file) => writer.ModOf?.Invoke(file.Loose ?? file.Archive!) is { } folder && Uses(face, npc, folder, folder.Priority > face.Mod.Priority, Path.GetFileName(file.Loose ?? file.Entry));
-        // A file of a resource mod's is served from it, unless a mod that's on and above it has the file too (a texture
-        // replacer for it, say): then the game shows that one, as it does today.
-        Source? ResourceFile(string path)
+        // A file of a resource mod's is served from it, whichever mods are on.
+        // Then from the mods that have the face mod's other hair, eyes and head part files (its resource mods however
+        // they're linked), the one with the most of them first.
+        Source? ResourceFile(ModSummary face, string path)
         {
             foreach (var mod in resourceMods)
-            {
-                if (FindIn(mod, path) is not { } source) continue;
-                if (OtherModWith(path) is { } other && writer.ModOf?.Invoke(other.Loose ?? other.Archive!) is { IsEnabled: true } owner
-                    && owner.Priority > mod.Mod.Priority && owner.Path != mod.Mod.Path) return null;
-                return source;
-            }
-            return null;
+                if (FindIn(mod, path) is { } source) return source;
+            foreach (var mod in ResourceModsOf(setup, cache, face.Mod))
+                if (FindIn(mod, path) is { } source) return source;
+            // Else from whichever installed mod has it, on or off: the face mesh names every file the face uses.
+            return HolderOf(setup, cache, face.Mod, path) is { } holder ? FindIn(holder, path) : null;
         }
-        var files = new Files(writer, GameHas, OtherModWith, UsesFile, ResourceFile);
+        var files = new Files(writer, GameHas, OtherModWith, UsesFile, ResourceFile) { AnyoneHas = AnyoneHas };
         // A plugin no installed mod has: its faces are counted, and Save says so once for the plugin.
         var installedPlugins = request.Mods.SelectMany(m => m.Plugins).Select(p => p.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var forms = new FormList(all, InGame, writer, report)
@@ -308,25 +432,59 @@ public static class PicksWriter
         };
         Took("game archives");
 
+        // The NPC's versions in the game, the winning one first. An NPC whose own mod is off is written too, by that mod's own
+        // record of it: the game part skips it while it isn't there, and it has its face as soon as the mod is on.
+        List<IModContext<ISkyrimMod, ISkyrimModGetter, INpc, INpcGetter>> TargetsOf(FormKey npc)
+        {
+            var found = linkCache.ResolveAllContexts<INpc, INpcGetter>(npc).ToList();
+            return InGame(npc.ModKey) ? found.Where(c => InGame(c.ModKey)).ToList() : found.Where(c => c.ModKey == npc.ModKey).ToList();
+        }
+
         int n = 0;
-        foreach (var (npcKey, look) in picks)
+        // Where the time for faces goes, for NAM.log.
+        var parts = new Dictionary<string, double>();
+        var lap = new System.Diagnostics.Stopwatch();
+        void Lap(string part)
+        {
+            parts[part] = parts.GetValueOrDefault(part) + lap.Elapsed.TotalSeconds;
+            lap.Restart();
+        }
+        var saved = new Dictionary<string, List<string>>();
+        var opened = SaveRecord.Opened();
+        foreach (var (npcKey, look, nextMod) in work)
         {
             ct.ThrowIfCancellationRequested();
-            if (++n % 50 == 0) progress?.Report($"Saving NPC {n} of {picks.Count}...");
+            lap.Restart();
+            if (++n % 50 == 1) progress?.Report(NamText.Get("Summary · Save / Saving NPC", ("number", n), ("count", work.Count)));
+            // A face next in line: its files and look are tagged with its mod, for the game part to choose from.
+            writer.Choice = nextMod == null ? null : (npcKey, nextMod);
+            files.Tag = nextMod == null ? "" : $"{npcKey}|{nextMod}";
             var name = entries.TryGetValue(npcKey, out var entry) ? entry.DisplayName : npcKey.ToString();
             var copy = look.Npc != npcKey;
+            files.StartFace();
+            var notes = new List<string>();
+            var mark = writer.Mark;
 
-            var targets = linkCache.ResolveAllContexts<INpc, INpcGetter>(npcKey).Where(c => InGame(c.ModKey)).ToList();
+            var targets = TargetsOf(npcKey);
             if (targets.Count == 0)
             {
                 report.Warnings.Add($"Skipped {name} ({npcKey}): its record isn't in the game.");
                 continue;
             }
 
+            Lap("records");
             // Face files, at the paths the game uses for this NPC: the picked mod's, with its add-ons in.
             var faceFiles = request.AddOns?.Apply(look, request.AddOnTicks) ?? look.Faces;
             var ownFiles = look.Faces;
-            var nif = files.Face(FaceGenPaths.NifPath(look.FaceNpc), faceFiles.NifLoosePath, faceFiles.NifArchive, FaceGenPaths.NifPath(npcKey), (ownFiles.NifLoosePath, ownFiles.NifArchive));
+            // With "Use own skin" the face mesh is served once its race is known: with the race's normal skin in it.
+            // Checked where its mod is ticked, or where it isn't known yet whether your skin fits it (for Settings' list).
+            var ownSkinKey = PicksRequest.OwnSkinKey(look.ModName, npcKey);
+            var ownSkinTicked = request.OwnSkinMods.Contains(look.ModName);
+            var ownSkin = request.OwnSkin?.Contains(npcKey) == true && (ownSkinTicked || !request.OwnSkinKnown.ContainsKey(ownSkinKey));
+            // A face made for another NPC is served once it names this NPC's own face tint (see OwnSkin.WithTint).
+            var borrowed = look.FaceNpc != npcKey;
+            var nif = files.Face(FaceGenPaths.NifPath(look.FaceNpc), faceFiles.NifLoosePath, faceFiles.NifArchive, FaceGenPaths.NifPath(npcKey), (ownFiles.NifLoosePath, ownFiles.NifArchive),
+                serve: !ownSkin && !borrowed);
             if (nif == null)
             {
                 report.Warnings.Add($"Skipped {name} ({npcKey}) from {look.ModName}: its face mesh couldn't be read.");
@@ -341,24 +499,14 @@ public static class PicksWriter
             if (dds == null)
                 report.Warnings.Add($"{name} ({npcKey}) from {look.ModName} has no face tint file, so the face may look darker in game.");
 
+            Lap("face files");
             // The face's records come from its own mod's files.
             var view = ViewFor(look.Source.Mod);
             forms.Records = view;
             forms.CurrentNpc = npcKey;
 
-            // Textures the face mesh uses that nothing installed has: the face shows pink in game.
-            var noTexture = MissingTextures(nif, AnyoneHas);
-            if (noTexture.Count > 0)
-                report.Warnings.Add($"{name} ({npcKey}) from {look.ModName}: its face uses {noTexture.Count} texture{(noTexture.Count == 1 ? "" : "s")} no installed mod has ({string.Join(", ", noTexture.Select(Path.GetFileName))}). Those parts may show pink or look wrong in game.");
             var own = Appearance(look, nif, view, InGame, disabledPlugins, report, name);
             if (own == null) continue;
-            // A SkyPatcher look with its own body (the look-alike's record has none, or another).
-            if (look.Skin is { } body)
-            {
-                var withBody = own.DeepCopy();
-                withBody.WornArmor.SetTo(body);
-                own = withBody;
-            }
 
             // A plugin patch for the face: a later plugin's version of the NPC that changes its look, used while its
             // mod is on, its plugin checked or not (the face mod's own look otherwise).
@@ -386,55 +534,193 @@ public static class PicksWriter
                             likeAnother: IsAnotherFacesRecord(version.Record, look, view))) continue;
                     source = WithLookOf(own, version.Record);
                     patchMod = Path.GetFileName(folder.Path.TrimEnd(Path.DirectorySeparatorChar)); // as the game part reads the mods on
+                    notes.Add($"look from {version.Plugin.FileName} ({patchMod}) while that mod is on");
                     break;
                 }
             }
 
+            // What the face's SkyPatcher lines give the NPC with it, as SkyPatcher leaves it in game.
+            if (look.SkyPatcher is { } changes)
+            {
+                var same = ReferenceEquals(source, own);
+                var target = look.LookOf != null ? targets[0].Record : null;
+                own = WithSkyPatcher(own, changes, target);
+                notes.Add($"with its {(changes.FromRecast ? "Recast" : "SkyPatcher")} changes");
+                source = same ? own : WithSkyPatcher(source, changes, target);
+            }
+
+            Lap("look and patches");
             // A copied face never changes the NPC's race. A picked face keeps the NPC's race only when its own race
             // isn't in the game (its plugin can't load). A hair colour no plugin has comes from the face mesh.
             var ownRace = targets[0].Record.Race.FormKey;
             IReadOnlyList<FormKey>? bodyRaces = null;
+            // A picked face with a race of a mod's own is written both ways: with that race, used while the race's mod is on,
+            // and on the NPC's own race, used while it's off. Which one the game gets is settled when it starts, never by Save.
+            INpcGetter? withRace = null, onOwnRace = null;
+            IReadOnlyList<FormKey>? RacesOfBody(FormKey faceRace) =>
+                view.TryResolve<IRaceGetter>(faceRace, out var race) && !race.ArmorRace.IsNull ? [faceRace, race.ArmorRace.FormKey] : [faceRace];
+            if (!copy && !source.Race.IsNull && source.Race.FormKey != ownRace && !OriginalSources.IsGamePlugin(source.Race.FormKey.ModKey.FileName))
+            {
+                withRace = source;
+                onOwnRace = ForRace(source, ownRace, view);
+            }
             if (!source.Race.IsNull && source.Race.FormKey != ownRace && (copy || !forms.Has(source.Race.FormKey, typeof(IRaceGetter))))
             {
                 // The races its body was made for (the face's and the one it takes armor pieces of): in game, the body's
                 // pieces for those fit the NPC's race too.
                 var faceRace = source.Race.FormKey;
-                bodyRaces = view.TryResolve<IRaceGetter>(faceRace, out var race) && !race.ArmorRace.IsNull ? [faceRace, race.ArmorRace.FormKey] : [faceRace];
+                bodyRaces = RacesOfBody(faceRace);
                 source = ForRace(source, ownRace, view);
+                notes.Add($"made for race {faceRace}, given to race {ownRace}");
                 // The face mod's own look, used while a patch's mod is off, gets what the face's race gives it too.
                 if (patchMod != null) own = ForRace(own, ownRace, view);
-                if (!copy) report.Warnings.Add($"{name} ({npcKey}) keeps its own race: the race {look.ModName}'s face was made for isn't in the game.");
+                if (!copy) report.Warnings.Add($"{name} ({npcKey}) keeps its own race while the mod with the race {look.ModName}'s face was made for is off.");
             }
             forms.ColorFromFace(source.HairColor.FormKey, () => NifCache.HairTint(nif));
 
+            // "Use own skin", as player-skin patches do: a face mesh with skin files of its own gets its race's normal head
+            // skin in it (one already on the game's files stays as it is), and a body skin the face brings is dropped, so
+            // the race's is used. The face skin on the record is never changed. Khajiit, Argonians and faces with a head of
+            // their own (one that doesn't lay its skin out as the game's head does) keep theirs.
+            bool RaceBody(INpcGetter face) => UsesRaceBody(copy, face) ||
+                // A face without a body of its own on an NPC a face mod's SkyPatcher lines give a body in game (Girls of
+                // Riften's Haelga): the race's body, as the face was made for, not that mod's.
+                face.WornArmor.IsNull && entry != null && entry.Looks.Any(l => l.SkyPatcher is { InGame: true, SetsSkin: true, FromRecast: false });
+            // Only a body skin of a mod's own changes with own skin: one of the game's (an old or a vampire NPC's, say) stays.
+            static bool OwnBody(INpcGetter face) => !face.WornArmor.IsNull && !PluginNames.IsBaseMaster(face.WornArmor.FormKey.ModKey.FileName);
+            var raceBody = RaceBody(source);
+            var dropsBody = false;
+            if (ownSkin)
+            {
+                var race = view.TryResolve<IRaceGetter>(source.Race.FormKey, out var r) ? r : null;
+                var gameHead = race == null ? null : OwnSkin.GameHeadMesh(race, IsFemale(source), view) is { } headMesh ? GameFile(headMesh) : null;
+                var gameLayout = race != null && !OwnSkin.IsBeast(race) && gameHead != null ? OwnSkin.SameSkinLayout(nif, gameHead) : (bool?)null;
+                var fits = gameLayout == true;
+                lock (report.OwnSkinChecked) report.OwnSkinChecked[ownSkinKey] =
+                    gameLayout == false ? OwnSkinFit.OwnHead : fits && !OwnSkin.HasGameSkin(nif, GameHas) ? OwnSkinFit.Fits : OwnSkinFit.Other;
+                if (fits && !ownSkinTicked) notes.Add($"own skin: not ticked for {look.ModName} in Settings, keeps its face mod's skin");
+                else if (fits)
+                {
+                    if (!OwnSkin.HasGameSkin(nif, GameHas))
+                    {
+                        var headSkin = race == null ? null : OwnSkin.HeadSkin(race, IsFemale(source), view);
+                        if (headSkin != null && OwnSkin.Make(nif, headSkin, GameHas, ownSkinFolder, ownSkinUsed) is { } skinned)
+                        {
+                            nif = skinned;
+                            notes.Add("own skin");
+                        }
+                        else report.Warnings.Add($"{name} ({npcKey}) from {look.ModName} keeps its face mod's face skin: NAM couldn't find its race's normal skin, or its face mesh has no head skin.");
+                    }
+                    else notes.Add("own skin: its face mesh already uses the game's skin files");
+                    dropsBody = true;
+                    if (OwnBody(source)) raceBody = true;
+                }
+                // "Use own skin" is on but not used for this face: why, so NAM.log says it.
+                else notes.Add(race != null && OwnSkin.IsBeast(race) ? "own skin: not for Khajiit and Argonians, keeps its face mod's skin"
+                    : race != null && gameHead != null ? "own skin: not for a custom head, keeps its face mod's head skin"
+                    : $"own skin left out: its race {source.Race.FormKey} {(race == null ? "isn't in the game" : "has no normal head mesh to take the skin of")}, keeps its face mod's head skin");
+            }
+            if (borrowed)
+            {
+                if (OwnSkin.WithTint(nif, FaceGenPaths.DdsPath(npcKey), ownSkinFolder, ownSkinUsed) is { } tinted)
+                {
+                    if (tinted != nif) notes.Add($"its face mesh, made for {look.FaceNpc}, names its own face tint");
+                    nif = tinted;
+                }
+                else report.Warnings.Add($"{name} ({npcKey}) from {look.ModName}: its face mesh, made for {look.FaceNpc}, can't be read, so it may show that NPC's face tint in game (a neck seam).");
+            }
+            if (ownSkin || borrowed) files.ServeFace(FaceGenPaths.NifPath(npcKey), nif);
+
+            Lap("race and own skin");
+            // Textures the face mesh uses that nothing installed has: the face shows pink in game.
+            var noTexture = MissingTextures(nif, AnyoneHas);
+            if (noTexture.Count > 0)
+                report.Warnings.Add($"{name} ({npcKey}) from {look.ModName}: its face uses {noTexture.Count} texture{(noTexture.Count == 1 ? "" : "s")} no installed mod has ({string.Join(", ", noTexture.Select(Path.GetFileName))}). Those parts may show pink or look wrong in game.");
+
+            Lap("missing textures");
+            var faceShapes = NifCache.Shapes(nif);
+            // A Recast face's own RaceMenu overlays are painted with it (Recast leaves NPCs NAM gives a face alone).
+            var paintOwn = look.SkyPatcher?.Overlays is { Count: > 0 };
+            Lap("face shapes");
             // An opposite-sex copy keeps the NPC's own voice on its record, so the game picks the same lines; the game
             // part plays each line from the new sex's voice instead, or unvoiced when that voice has no recording of it.
             // A copied face brings its NPC's body; one without a body of its own gets its race's, as in the game. The
             // NPC's own body may be made for another race or sex, and then has no pieces the game can draw.
-            writer.Look(npcKey, source, forms,
-                raceBody: UsesRaceBody(copy, source),
+            var speaksAs = (copy || (look.LookOf != null && look.SkyPatcher?.Voice == null)) && IsFemale(source) != IsFemale(targets[0].Record) ? source.Voice.FormKey : (FormKey?)null;
+            var newName = request.Names.GetValueOrDefault(npcKey);
+            // Which body skin it gets, and why: what meets its head at the neck in game.
+            notes.Add(raceBody
+                ? (source.WornArmor.IsNull
+                    ? "body: its face brings no body skin of its own, so it gets its race's normal body (your skin mods' files)"
+                    : $"body: its race's normal body (your skin mods' files) instead of its face's own body skin {source.WornArmor.FormKey}, as own skin gives it")
+                : source.WornArmor.IsNull
+                    ? "body: its face brings no body skin, so it uses your skin"
+                    : $"body: its face's own body skin {source.WornArmor.FormKey}");
+            bool BodyOf(INpcGetter face) => RaceBody(face) || dropsBody && OwnBody(face);
+            writer.Look(npcKey, onOwnRace ?? source, forms,
+                raceBody: onOwnRace != null ? BodyOf(onOwnRace) : raceBody,
+                withRace: withRace == null ? null : (withRace, BodyOf(withRace), InGame(withRace.Race.FormKey.ModKey)),
+                height: !request.ExcludeHeight,
                 faces: dds == null ? [FaceGenPaths.NifPath(npcKey)] : [FaceGenPaths.NifPath(npcKey), FaceGenPaths.DdsPath(npcKey)],
-                speaksAs: copy && IsFemale(source) != IsFemale(targets[0].Record) ? source.Voice.FormKey : null,
-                name: request.Names.GetValueOrDefault(npcKey),
-                bodyRaces: bodyRaces,
-                faceShapes: NifCache.Shapes(nif));
+                speaksAs: speaksAs,
+                voice: look.SkyPatcher?.Voice,
+                name: newName ?? look.SkyPatcher?.Name,
+                renamed: newName != null,
+                bodyRaces: withRace != null ? RacesOfBody(withRace.Race.FormKey) : bodyRaces,
+                faceShapes: faceShapes,
+                paintOverlays: paintOwn ? look.SkyPatcher!.Overlays : null);
 
+            Lap("look written");
+            // The overlays a Recast face is painted with: their textures from its mod's folder, so they're there with it off.
+            if (paintOwn)
+                foreach (var layer in look.SkyPatcher!.Overlays!)
+                {
+                    var texture = NifTextures.NormalizeDataPath(layer.Texture);
+                    files.FromMod(look.Source, look.Npc, texture.StartsWith(@"textures\", StringComparison.OrdinalIgnoreCase) ? texture : @"textures\" + texture);
+                }
             // What this face uses comes from its mod's folder, so it's there with the mod turned off (now or later).
             // With a patch's or the face race's parts in, those too (from the face mod's folder, where it has them).
-            foreach (var asset in forms.AssetsOf(own).Concat(ReferenceEquals(source, own) ? [] : forms.AssetsOf(source)))
+            foreach (var asset in forms.AssetsOf(own).Concat(ReferenceEquals(source, own) ? [] : forms.AssetsOf(source))
+                         .Concat(onOwnRace == null ? [] : forms.AssetsOf(onOwnRace)))
                 files.FromMod(look.Source, look.Npc, asset);
+            Lap("parts' files");
             files.TexturesOf(look.Source, look.Npc, nif);
+            Lap("face textures");
 
             if (copy) report.FacesCopied++;
-            else report.NpcsChanged++;
+            else if (nextMod == null) report.NpcsChanged++;
+            notes.AddRange(files.Summary());
+            NamLog.Write($"Save: {name} ({npcKey}) ← {(copy ? $"face of {look.Npc} from " : "")}{look.ModName}{(nextMod != null ? $" (next in line: {nextMod})" : "")}: " +
+                         $"{files.Own} file{(files.Own == 1 ? "" : "s")} from it{(notes.Count > 0 ? "; " + string.Join("; ", notes) : "")}.");
+            // Everything this face's Save handed the game part, kept for NAM.log (written now for NPCs you opened,
+            // otherwise when you open the NPC; a missing file is already named on the line above).
+            // How its face is drawn, for the game part to compare with what it draws: each hair shape's colour, as stored
+            // in the face mesh the game gets.
+            var drawn = NifCache.ShapeHairTints(nif).OrderBy(t => t.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(t => $"hair colour on {t.Key.ToLowerInvariant()}: {t.Value.R}, {t.Value.G}, {t.Value.B}").ToList();
+            // Its body's files and their mods, for the game part to compare with what it draws.
+            var body = BodyFiles(raceBody ? new FormLink<IArmorGetter>() : source.WornArmor,
+                source.Race.FormKey, IsFemale(source), view, files.Record.Select(f => NifTextures.NormalizeDataPath(f.File)).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                raceBody || source.WornArmor.IsNull ? null : bodyRaces);
+            var record = Record(look, nextMod, files.Record, writer.Since(mark), notes, drawn, body);
+            if (!saved.TryGetValue(npcKey.ToString(), out var kept)) saved[npcKey.ToString()] = kept = [];
+            kept.AddRange(record);
+            if (opened.Contains(npcKey.ToString()))
+                foreach (var line in record) NamLog.Write(line);
         }
+        writer.Choice = null;
+        files.Tag = "";
+        report.NpcsChanged += request.NextInLine?.Count ?? 0;
+        SaveRecord.Store(saved);
 
-        Took($"{picks.Count} faces");
+        Took($"{work.Count} faces");
+        report.Timings.AddRange(parts.OrderByDescending(p => p.Value).Select(p => ($"  of which {p.Key}", p.Value)));
+        report.Timings.Add(($"  (looking for {ModFileIndex.Lookups} folders in every mod", ModFileIndex.LookupSeconds));
 
         // Renames of NPCs whose face stays.
-        foreach (var (npcKey, newName) in request.Names.Where(x => !picks.ContainsKey(x.Key)))
+        foreach (var (npcKey, newName) in request.Names.Where(x => !work.Any(w => w.Npc == x.Key)))
         {
-            if (!linkCache.ResolveAllContexts<INpc, INpcGetter>(npcKey).Any(c => InGame(c.ModKey)))
+            if (TargetsOf(npcKey).Count == 0)
             {
                 report.Warnings.Add($"Couldn't rename {npcKey} to {newName}: its record isn't in the game.");
                 continue;
@@ -449,43 +735,60 @@ public static class PicksWriter
             {
                 LikeAnotherFace = q.Value.Where(a => likeAnotherFace.Contains(AddOnScan.Key(q.Key, a))).ToHashSet(StringComparer.OrdinalIgnoreCase),
             }));
+            // Everything is worked out as if each add-on asked about isn't one: you answer, and when you tick none the list
+            // is written as it is, without working it all out again.
+            report.Finish = Finish;
             return report;
         }
+        Finish();
+        return report;
 
+        void Finish()
+        {
         foreach (var (plugin, npcs) in forms.MissingPlugins.OrderBy(p => p.Key.FileName.String, StringComparer.OrdinalIgnoreCase))
             report.Warnings.Add($"{npcs.Count} face{(npcs.Count == 1 ? "" : "s")} need {plugin.FileName}, which no installed mod has. Those NPCs keep their look from the game.");
 
         forms.WriteDefinitions();
 
-        progress?.Report("Writing the picks list...");
+        progress?.Report(NamText.Get("Summary · Save / Writing picks list"));
         var listPath = Path.Combine(request.SavedFolder, ListFile);
         var temp = listPath + ".tmp"; // the game never sees half a list
         File.WriteAllText(temp, writer.ToString(), new UTF8Encoding(false));
         File.Move(temp, listPath, overwrite: true);
+        OwnSkin.DeleteUnused(ownSkinFolder, ownSkinUsed);
         report.FilesServed = files.Count;
         report.FormsMade = forms.Count;
         NifCache.End();
         report.MeshesRead = NifCache.Read;
         report.MeshesReused = NifCache.Reused;
         Took("writing");
-        progress?.Report("Done.");
-        return report;
+        progress?.Report(NamText.Get("Summary · Save / Done"));
+        }
     }
 
-    /// <summary>The faces Save writes: picks that differ from what the game shows now, copies, and the original of an NPC left out of the choices.</summary>
-    public static Dictionary<FormKey, NpcLook> PicksToWrite(NpcIndex index, IReadOnlyDictionary<FormKey, NpcLook> choices, List<string>? warnings = null)
+    /// <summary>
+    /// The faces Save writes: every NPC you set (<paramref name="yours"/>: your picks, teal mods' faces and copies), whatever
+    /// the game shows now, so a Save comes out the same in every profile; and of the others, those whose face differs from
+    /// what the game shows now (a "Don't use" mod's NPCs) and the original of an NPC left out of the choices.
+    /// </summary>
+    public static Dictionary<FormKey, NpcLook> PicksToWrite(NpcIndex index, IReadOnlyDictionary<FormKey, NpcLook> choices, List<string>? warnings = null,
+        IReadOnlySet<FormKey>? yours = null)
     {
         var entries = index.Npcs.ToDictionary(n => n.FormKey);
         var picks = new Dictionary<FormKey, NpcLook>();
         foreach (var (key, look) in choices)
         {
-            if (look.Npc == key && entries.TryGetValue(key, out var e) && e.DefaultLook == look) continue;
-            if (look.Npc == key && entries.TryGetValue(key, out var e2) && e2.DefaultLook == null && look == e2.Original) continue;
+            var always = yours?.Contains(key) == true;
+            if (!always && look.Npc == key && entries.TryGetValue(key, out var e) && e.DefaultLook == look) continue;
+            if (!always && look.Npc == key && entries.TryGetValue(key, out var e2) && e2.DefaultLook == null && look == e2.Original) continue;
             picks[key] = look;
         }
-        // An NPC missing from the choices has its original picked: written when the game shows another face now.
-        foreach (var entry in index.Npcs.Where(n => n.DefaultLook != null && !choices.ContainsKey(n.FormKey)))
+        // An NPC missing from the choices has its original picked: written when the game shows another face now, and
+        // always when you picked it and a face mod has a face for it.
+        foreach (var entry in index.Npcs.Where(n => !choices.ContainsKey(n.FormKey)
+                     && (n.DefaultLook != null || yours?.Contains(n.FormKey) == true && n.Looks.Any(l => l != n.Original))))
         {
+            if (entry.DefaultLook == null) { if (entry.Original != null) picks[entry.FormKey] = entry.Original; continue; }
             if (entry.Original != null) picks[entry.FormKey] = entry.Original;
             else warnings?.Add($"{entry.DisplayName} ({entry.FormKey}): its original has no face file, so {entry.DefaultLook!.ModName} still shows.");
         }
@@ -525,6 +828,39 @@ public static class PicksWriter
         npc.Race.SetTo(patch.Race.FormKey);
         if (IsFemale(patch)) npc.Configuration.Flags |= NpcConfiguration.Flag.Female;
         else npc.Configuration.Flags &= ~NpcConfiguration.Flag.Female;
+        return npc;
+    }
+
+    /// <summary>
+    /// A look with what SkyPatcher's lines give the NPC, as SkyPatcher leaves it: a look it copies onto
+    /// <paramref name="target"/> brings the face, head parts, hair colour, body tint, height and weight, and the NPC keeps its
+    /// own race, sex and body; then each value the lines set.
+    /// </summary>
+    internal static INpcGetter WithSkyPatcher(INpcGetter look, SkyPatcher.Changes changes, INpcGetter? target)
+    {
+        var npc = look.DeepCopy();
+        static void SetFemale(Npc npc, bool female)
+        {
+            if (female) npc.Configuration.Flags |= NpcConfiguration.Flag.Female;
+            else npc.Configuration.Flags &= ~NpcConfiguration.Flag.Female;
+        }
+        if (target != null)
+        {
+            npc.Race.SetTo(target.Race.FormKey);
+            SetFemale(npc, IsFemale(target));
+            npc.WornArmor.SetTo(target.WornArmor.FormKey);
+        }
+        if (changes.Race is { } race) npc.Race.SetTo(race);
+        if (changes.Female is { } female) SetFemale(npc, female);
+        if (changes.SetsSkin)
+        {
+            if (changes.Skin is { } skin) npc.WornArmor.SetTo(skin);
+            else npc.WornArmor.Clear();
+        }
+        if (changes.Height is { } height) npc.Height = height;
+        if (changes.Weight is { } weight) npc.Weight = weight;
+        if (changes.HairColor is { } hair) npc.HairColor.SetTo(hair);
+        if (changes.Voice is { } voice) npc.Voice.SetTo(voice);
         return npc;
     }
 
@@ -579,16 +915,17 @@ public static class PicksWriter
             return src?.Record;
         }
 
-        // Face files only: the version whose head parts the face mesh was made with. Versions in the game come
-        // first, then ones from disabled mods faces are picked from.
-        var inGameVersions = all.Where(c => inGame(c.ModKey)).ToList();
+        // Face files only: the version whose head parts the face mesh was made with, of every installed mod, on or off
+        // (Pandorable's alternative faces go with Pandorable's NPCs). When two fit as well, one in the game comes first,
+        // then one from a mod faces are picked from.
+        var versions = all.OrderBy(c => inGame(c.ModKey) ? 0 : disabledPlugins.Contains(c.ModKey) ? 1 : 2).ToList();
         var shapes = NifCache.Shapes(nif);
         var best = shapes == null ? null
-            : FaceMeshParts.Best(inGameVersions.Concat(all.Where(c => disabledPlugins.Contains(c.ModKey))), c => c.Record, shapes, HeadPartsOf(records));
+            : FaceMeshParts.Best(versions, c => c.Record, shapes, HeadPartsOf(records));
         if (best == null)
         {
             report.Warnings.Add($"{name} ({look.Npc}): no plugin has the head parts {look.ModName}'s face was made with, so hair or brows may not match the face.");
-            best = inGameVersions.FirstOrDefault();
+            best = versions.FirstOrDefault();
         }
         return best?.Record;
     }
@@ -639,6 +976,111 @@ public static class PicksWriter
         return found;
     }
 
+    private static readonly Dictionary<string, IReadOnlyList<ModFolder>> ResourceModCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The installed mods (on or off) that have the files a face mod's own hair, eyes and other head parts name, when the
+    /// face mod and the game haven't: its resource mods, however they're linked (a resource mod's plugin needn't be a
+    /// master). The mod with the most of them first; a file two of them have is taken from the first.
+    /// </summary>
+    public static IReadOnlyList<ModFolder> ResourceModsOf(GameSetup setup, PluginCache cache, ModFolder faceMod)
+    {
+        if (faceMod.IsGameDataFolder) return [];
+        lock (ResourceModCache)
+        {
+            if (ResourceModCache.TryGetValue(faceMod.Path, out var known)) return known;
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void Add(string? path)
+            {
+                if (!string.IsNullOrWhiteSpace(path)) paths.Add(NifTextures.NormalizeDataPath(path));
+            }
+            foreach (var plugin in faceMod.Plugins)
+            {
+                if (cache.GetByPath(faceMod.PluginPath(plugin)) is not { } mod) continue;
+                foreach (var part in mod.HeadParts)
+                {
+                    Add(part.Model?.File.DataRelativePath.Path);
+                    foreach (var p in part.Parts) Add(p.FileName?.DataRelativePath.Path);
+                }
+                foreach (var set in mod.TextureSets)
+                    foreach (var t in new[] { set.Diffuse, set.NormalOrGloss, set.EnvironmentMaskOrSubsurfaceTint, set.GlowOrDetailMap,
+                                 set.Height, set.Environment, set.Multilayer, set.BacklightMaskOrSpecular })
+                        Add(t?.DataRelativePath.Path);
+            }
+            var modArchives = setup.AllMods.Where(m => !m.IsGameDataFolder).SelectMany(m => m.Archives).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var gameArchives = GameArchiveFiles(setup, modArchives);
+            var index = ModFileIndex.For(setup);
+            var faceArchives = ArchiveHelper.LoadedArchives(faceMod.Archives, faceMod.Plugins.ToList())
+                .Select(a => Path.Combine(faceMod.Path, a)).ToList();
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in paths)
+            {
+                if (gameArchives.Contains(path) || File.Exists(Path.Combine(faceMod.Path, path))
+                    || faceArchives.Any(a => ArchiveHelper.Find(a, path) != null)) continue;
+                var having = index.FoldersWith(Path.GetDirectoryName(path) ?? "").Where(f => index.HasFile(f, path))
+                    .Concat(index.InArchives(path).Select(a => a.Mod))
+                    .Where(f => !f.Equals(faceMod.Path, StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase);
+                foreach (var folder in having) counts[folder] = counts.GetValueOrDefault(folder) + 1;
+            }
+            var byPath = setup.AllMods.ToDictionary(m => m.Path, StringComparer.OrdinalIgnoreCase);
+            return ResourceModCache[faceMod.Path] = counts.Where(c => byPath.ContainsKey(c.Key))
+                .Select(c => (Mod: byPath[c.Key], Count: c.Value))
+                .OrderByDescending(x => x.Count).ThenByDescending(x => x.Mod.Priority)
+                .Select(x => x.Mod).ToList();
+        }
+    }
+
+    /// <summary>
+    /// The installed mod (on or off) a face's file comes from when neither its face mod nor the game has it: of the mods
+    /// with the file, the face mod's resource mod with the most of its files, else an enabled one, else the highest
+    /// priority one. Null when no installed mod has it.
+    /// </summary>
+    public static ModFolder? HolderOf(GameSetup setup, PluginCache cache, ModFolder faceMod, string dataPath)
+    {
+        dataPath = NifTextures.NormalizeDataPath(dataPath);
+        if (dataPath.Length == 0 || FindIn(faceMod, dataPath) != null) return null;
+        var modArchives = setup.AllMods.Where(m => !m.IsGameDataFolder).SelectMany(m => m.Archives).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (GameArchiveFiles(setup, modArchives).Contains(dataPath) || (!setup.IsMo2 && File.Exists(Path.Combine(setup.DataFolder, dataPath)))) return null;
+        var index = ModFileIndex.For(setup);
+        var having = index.FoldersWith(Path.GetDirectoryName(dataPath) ?? "").Where(f => index.HasFile(f, dataPath))
+            .Concat(index.InArchives(dataPath).Select(a => a.Mod))
+            .Where(f => !f.Equals(faceMod.Path, StringComparison.OrdinalIgnoreCase))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (having.Count == 0) return null;
+        return ResourceModsOf(setup, cache, faceMod).FirstOrDefault(m => having.Contains(m.Path))
+            ?? setup.AllMods.Where(m => having.Contains(m.Path)).OrderByDescending(m => m.IsEnabled).ThenByDescending(m => m.Priority).FirstOrDefault();
+    }
+
+    /// <summary>Who has a face's file, for NAM.log: its face mod, the game, another installed mod (on or off), or null when none.</summary>
+    public static string? WhoHas(GameSetup setup, PluginCache cache, ModFolder faceMod, string dataPath)
+    {
+        dataPath = NifTextures.NormalizeDataPath(dataPath);
+        if (dataPath.Length == 0) return null;
+        if (FindIn(faceMod, dataPath) != null) return faceMod.Name;
+        var modArchives = setup.AllMods.Where(m => !m.IsGameDataFolder).SelectMany(m => m.Archives).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (GameArchiveFiles(setup, modArchives).Contains(dataPath) || (!setup.IsMo2 && File.Exists(Path.Combine(setup.DataFolder, dataPath)))) return "the game";
+        return HolderOf(setup, cache, faceMod, dataPath) is { } holder ? holder.Name + (holder.IsEnabled ? "" : " (off)") : null;
+    }
+
+    /// <summary>The mods <see cref="HolderOf"/> gives for the files a face mesh names, each once.</summary>
+    public static IReadOnlyList<ModFolder> HoldersOf(GameSetup setup, PluginCache cache, ModFolder faceMod, IEnumerable<string> dataPaths) =>
+        faceMod.IsGameDataFolder ? []
+            : dataPaths.Select(p => HolderOf(setup, cache, faceMod, p)).OfType<ModFolder>().Distinct().ToList();
+
+    /// <summary>A file in a mod, on or off: loose, else in the archives of its plugins.</summary>
+    private static Source? FindIn(ModFolder mod, string dataPath)
+    {
+        var loose = Path.Combine(mod.Path, dataPath);
+        if (File.Exists(loose)) return new Source(loose, null, dataPath);
+        foreach (var archive in ArchiveHelper.LoadedArchives(mod.Archives, mod.Plugins.ToList()))
+        {
+            var path = Path.Combine(mod.Path, archive);
+            if (ArchiveHelper.Find(path, dataPath) != null) return new Source(null, path, dataPath);
+        }
+        return null;
+    }
+
     private static Func<FormKey, IHeadPartGetter?> HeadPartsOf(RecordView view) => key => view.TryResolve<IHeadPartGetter>(key, out var part) ? part : null;
 
     /// <summary>"0x0001327E~Skyrim.esm", the way the game part reads a form.</summary>
@@ -674,14 +1116,27 @@ public static class PicksWriter
     /// Which mods have a folder, and which mods' archives have a file, kept while NAM runs (a reload of the mod list starts
     /// over). Looking for a folder in thousands of mods, or listing every mod's archives, is done once, not every Save.
     /// </summary>
+    /// <summary>Your mods changed while NAM is open: the next Save looks at their folders and archives again.</summary>
+    public static void ForgetModFiles()
+    {
+        ModFileIndex.Forget();
+        lock (ResourceModCache) ResourceModCache.Clear();
+    }
+
     private sealed class ModFileIndex
     {
         private static ModFileIndex? _current;
+
+        public static void Forget() => _current = null;
 
         private readonly string _key;
         private readonly List<ModFolder> _mods;
         private readonly Dictionary<string, string[]> _foldersWith = new(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, List<(string Mod, Source Source)>>? _inArchives;
+
+        /// <summary>Time spent looking for folders in every mod, and how many folders, for NAM.log.</summary>
+        public static double LookupSeconds;
+        public static int Lookups;
 
         private ModFileIndex(string key, List<ModFolder> mods)
         {
@@ -703,9 +1158,57 @@ public static class PicksWriter
             lock (_foldersWith)
             {
                 if (!_foldersWith.TryGetValue(dir, out var having))
-                    _foldersWith[dir] = having = _mods.AsParallel().AsOrdered().Select(m => m.Path).Where(f => Directory.Exists(Path.Combine(f, dir))).ToArray();
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    var steps = dir.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+                    _foldersWith[dir] = having = _mods.AsParallel().AsOrdered().Select(m => m.Path).Where(f => Has(f, steps)).ToArray();
+                    LookupSeconds += clock.Elapsed.TotalSeconds;
+                    Lookups++;
+                }
                 return having;
             }
+        }
+
+        // Each folder's subfolders in each mod, read once: most mods don't have a face's folders, and are ruled out by the
+        // first or second step without reading the disk again.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, HashSet<string>> _subfolders = new(StringComparer.OrdinalIgnoreCase);
+
+        private bool Has(string mod, string[] steps)
+        {
+            var at = mod;
+            foreach (var step in steps)
+            {
+                if (!Subfolders(at).Contains(step)) return false;
+                at = Path.Combine(at, step);
+            }
+            return true;
+        }
+
+        private HashSet<string> Subfolders(string folder) => _subfolders.GetOrAdd(folder, f =>
+        {
+            try { return Directory.EnumerateDirectories(f).Select(Path.GetFileName).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase); }
+            catch (IOException failure) { Core.Logging.NamLog.Failed(failure); return new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
+            catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); return new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
+        });
+
+        // Each folder's files, read once a Save (a mod's files can change between Saves): a file is then looked up in
+        // memory, however many faces use it.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, HashSet<string>> _files = new(StringComparer.OrdinalIgnoreCase);
+
+        public void BeginSave() => _files.Clear();
+
+        /// <summary>Whether the mod has the file loose (in its folder <paramref name="mod"/>).</summary>
+        public bool HasFile(string mod, string path)
+        {
+            var full = Path.Combine(mod, path);
+            var folder = Path.GetDirectoryName(full);
+            if (folder == null) return false;
+            return _files.GetOrAdd(folder, f =>
+            {
+                try { return Directory.EnumerateFiles(f).Select(Path.GetFileName).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase); }
+                catch (IOException failure) { Core.Logging.NamLog.Failed(failure); return new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
+                catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); return new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
+            }).Contains(Path.GetFileName(full));
         }
 
         /// <summary>The mods whose archives (of their plugins, checked or not) have this file, in the mod list's order.</summary>
@@ -737,7 +1240,7 @@ public static class PicksWriter
 
     /// <summary>Every file in the archives of the Data folder (Skyrim's own, the DLCs, Creation Club, and mods' when NAM runs in Mod Organizer).</summary>
     /// <summary>The files in the game's own archives: those in Data that no mod brings.</summary>
-    private static HashSet<string> GameArchiveFiles(GameSetup setup, IReadOnlySet<string> modArchives)
+    internal static HashSet<string> GameArchiveFiles(GameSetup setup, IReadOnlySet<string> modArchives)
     {
         lock (GameArchiveCache)
         {
@@ -770,10 +1273,10 @@ public static class PicksWriter
                     src.CopyTo(dst);
                 return read(temp);
             }
-            catch (IOException) { return default; }
+            catch (IOException failure) { Core.Logging.NamLog.Failed(failure); return default; }
             finally
             {
-                try { File.Delete(temp); } catch (IOException) { }
+                try { File.Delete(temp); } catch (IOException failure) { Core.Logging.NamLog.Failed(failure); }
             }
         }
     }
@@ -794,25 +1297,69 @@ public static class PicksWriter
 
     /// <summary>The face files and other files the game part serves, each straight from the mod it comes from.</summary>
     private sealed class Files(ListWriter writer, Func<string, bool> inGame, Func<string, Source?> otherModWith, Func<ModSummary, FormKey, Source, bool> usesAddOn,
-        Func<string, Source?> resourceFile)
+        Func<ModSummary, string, Source?> resourceFile)
     {
         private readonly HashSet<string> _served = new(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<Source> _read = [];
+        private readonly HashSet<(string, Source)> _read = [];
 
         public int Count => _served.Count;
+
+        /// <summary>For NAM.log: the current face's files out of the ordinary (from an add-on, another mod, or none), and how many came from its mod.</summary>
+        public List<string> Notes { get; } = [];
+
+        /// <summary>Whether the game or any installed mod has a file (for NAM.log: a file nothing has is named).</summary>
+        public Func<string, bool>? AnyoneHas { get; init; }
+        public int Own { get; set; }
+        private readonly Dictionary<string, string?> _how = new(StringComparer.OrdinalIgnoreCase);
+        private string ModName(Source source) => writer.ModOf?.Invoke(source.Loose ?? source.Archive!)?.Name ?? Path.GetFileName(source.Archive ?? source.Loose ?? "");
+
+        /// <summary>For NAM.log: every file of the current face, with where it came from (null: its own mod).</summary>
+        public List<(string File, string? How)> Record { get; } = [];
+
+        private void Note(string key, string? note)
+        {
+            Record.Add((Tag.Length == 0 ? key : key[(Tag.Length + 1)..], note));
+            _how[key] = note;
+            if (note == null) Own++;
+            else Notes.Add(note);
+        }
+
+        /// <summary>The notes, a count per mod ("7 from Exquisite NPC - Assets"), and the files left to the game by name.</summary>
+        public IEnumerable<string> Summary() =>
+            Notes.Where(n => n.StartsWith("from ", StringComparison.Ordinal)).GroupBy(n => n, StringComparer.OrdinalIgnoreCase).Select(g => $"{g.Count()} {g.Key}")
+                .Concat(Notes.Where(n => !n.StartsWith("from ", StringComparison.Ordinal)).GroupBy(n => n[..(n.IndexOf(": ", StringComparison.Ordinal) + 2)])
+                    .Select(g => g.Key + string.Join(", ", g.Select(n => n[g.Key.Length..]).Distinct(StringComparer.OrdinalIgnoreCase))));
+
+        /// <summary>A face starts: its notes start over.</summary>
+        public void StartFace()
+        {
+            Notes.Clear();
+            Record.Clear();
+            Own = 0;
+        }
+
+        /// <summary>The face next in line being written ("" for none): its files are listed apart from every other face's.</summary>
+        public string Tag { get; set; } = "";
+
+        /// <summary>A file's place among those served: next-in-line faces each have their own.</summary>
+        private string Key(string gamePath) => Tag.Length == 0 ? gamePath : Tag + "|" + gamePath;
 
         /// <summary>
         /// Serves a face file at <paramref name="gamePath"/>. Returns where it is, or null. When it comes from an add-on
         /// (not the face mod's <paramref name="own"/> file), the face mod's own file goes with it, for when the add-on is off.
         /// </summary>
-        public Source? Face(string entry, string? loose, string? archive, string gamePath, (string? Loose, string? Archive) own)
+        public Source? Face(string entry, string? loose, string? archive, string gamePath, (string? Loose, string? Archive) own, bool serve = true)
         {
             var source = Find(entry, loose, archive);
             if (source == null) return null;
             var addOn = (loose, archive) != own;
-            if (_served.Add(gamePath)) writer.File(gamePath, source, addOn, addOn ? Find(entry, own.Loose, own.Archive) : null);
+            if (serve && _served.Add(Key(gamePath))) writer.File(gamePath, source, addOn, addOn ? Find(entry, own.Loose, own.Archive) : null);
+            Note(Key(gamePath), addOn ? $"from add-on {ModName(source)}" : null);
             return source;
         }
+
+        /// <summary>Serves a face file found by <see cref="Face"/> with serve off (or made from it) at <paramref name="gamePath"/>.</summary>
+        public void ServeFace(string gamePath, Source source) => Serve(gamePath, source);
 
         private static Source? Find(string entry, string? loose, string? archive) =>
             loose != null && File.Exists(loose) ? new Source(loose, null, entry)
@@ -822,13 +1369,22 @@ public static class PicksWriter
         /// <summary>
         /// Serves a file a face uses from its mod, so it's there with the mod off. A file the game itself has (a vanilla
         /// texture the mod replaces) is left alone: the path is shared by every NPC, so serving it would change NPCs
-        /// other than the picked ones. A file an enabled mod also has (a skin mod for the face mod, say) is that mod's
-        /// when it's an add-on of the face mod: served while that mod is on, the face mod's own otherwise.
+        /// other than the picked ones. A file another mod has too is that mod's when you ticked it as an add-on of the face
+        /// mod, else the face mod's own. Which mods are on never matters.
         /// </summary>
         public void FromMod(ModSummary mod, FormKey npc, string dataPath)
         {
             dataPath = NifTextures.NormalizeDataPath(dataPath);
-            if (_served.Contains(dataPath) || inGame(dataPath)) return;
+            if (inGame(dataPath))
+            {
+                Record.Add((dataPath, "the game's own file, left to it"));
+                return;
+            }
+            if (_served.Contains(Key(dataPath)) || _how.ContainsKey(Key(dataPath)))
+            {
+                if (_how.TryGetValue(Key(dataPath), out var known)) Note(Key(dataPath), known);
+                return;
+            }
             var loose = Path.Combine(mod.Mod.Path, dataPath);
             Source? source = !mod.Mod.IsGameDataFolder && File.Exists(loose) ? new Source(loose, null, dataPath) : null;
             if (source == null)
@@ -840,23 +1396,33 @@ public static class PicksWriter
             // Not the face mod's own file: from a mod its plugin is built on (a resource mod, on or off), else left to the game.
             if (source == null)
             {
-                if (resourceFile(dataPath) is not { } fromResource) return;
+                if (resourceFile(mod, dataPath) is not { } fromResource)
+                {
+                    Note(Key(dataPath), AnyoneHas?.Invoke(dataPath) != false ? "from your mod list (the game shows the file it gives)" : "no installed mod has: " + Path.GetFileName(dataPath));
+                    return;
+                }
+                Note(Key(dataPath), $"from {ModName(fromResource)}");
                 Serve(dataPath, fromResource);
                 if (dataPath.EndsWith(".nif", StringComparison.OrdinalIgnoreCase)) TexturesOf(mod, npc, fromResource);
                 return;
             }
             if (otherModWith(dataPath) is { } other && usesAddOn(mod, npc, other))
             {
-                if (_served.Add(dataPath)) writer.File(dataPath, other, addOn: true, without: source);
+                Note(Key(dataPath), $"from add-on {ModName(other)}");
+                if (_served.Add(Key(dataPath))) writer.File(dataPath, other, addOn: true, without: source);
             }
-            else Serve(dataPath, source);
+            else
+            {
+                Note(Key(dataPath), null);
+                Serve(dataPath, source);
+            }
             if (dataPath.EndsWith(".nif", StringComparison.OrdinalIgnoreCase)) TexturesOf(mod, npc, source);
         }
 
         /// <summary>Serves what a mesh names (textures, physics settings) from the mod, and so on for meshes it names.</summary>
         public void TexturesOf(ModSummary mod, FormKey npc, Source nif)
         {
-            if (!_read.Add(nif)) return;
+            if (!_read.Add((Tag, nif))) return;
             var files = NifCache.Files(nif);
             foreach (var file in files)
                 FromMod(mod, npc, file);
@@ -864,7 +1430,7 @@ public static class PicksWriter
 
         private void Serve(string gamePath, Source source)
         {
-            if (_served.Add(gamePath)) writer.File(gamePath, source);
+            if (_served.Add(Key(gamePath))) writer.File(gamePath, source);
         }
     }
 
@@ -934,8 +1500,17 @@ public static class PicksWriter
             var facePart = FacePartLinks.Contains(type);
             // While the plugin is on, the game has a record of another kind; turned off later, the NPC keeps its look from the game.
             if (!facePart && inTheGame) return;
-            IMajorRecordGetter? record;
-            if (!(facePart ? Records.TryResolve(key, type, out record) : Records.TryResolve(key, out record)))
+            // Only ever looked up by kind: the first look-up of any kind reads every record of every plugin (seconds, on
+            // each Save). One that isn't of a kind NAM makes (nor a race) counts as one NAM can't make.
+            IMajorRecordGetter? record = null;
+            var found = facePart ? Records.TryResolve(key, type, out record)
+                : FacePartLinks.Append(typeof(IRaceGetter)).Any(kind => Records.TryResolve(key, kind, out record));
+            if (!found && !facePart && !inTheGame && Installed?.Invoke(key.ModKey) != false)
+            {
+                report.Warnings.Add($"{key} only exists in a disabled mod, and NAM can't make that kind of record in game.");
+                return;
+            }
+            if (!found || record == null)
             {
                 if (inTheGame) return;
                 if (Installed?.Invoke(key.ModKey) == false)
@@ -1005,11 +1580,33 @@ public static class PicksWriter
     }
 
     /// <summary>The picks list, in the format NAM's game part reads.</summary>
+    /// <summary>One face's Save for NAM.log: its files grouped by where they came from, then what the game part gets.</summary>
+    private static List<string> Record(NpcLook look, string? nextMod, List<(string File, string? How)> files, string handedOver, IReadOnlyList<string> decided,
+        IReadOnlyList<string>? drawn = null, IReadOnlyList<string>? body = null)
+    {
+        var who = nextMod == null ? $"face from {look.ModName}" : $"next-in-line face from {nextMod}";
+        // What Save decided for it and why (own skin, its body, its race...), so its record has the reasons with the files.
+        var reasons = decided.Select(d => $"  Save, {who}, decided: {d}").ToList();
+        var lines = files.GroupBy(f => f.How ?? $"from {look.ModName}")
+            .Select(g => $"  Save, {who}: {g.Key}: {string.Join(", ", g.Select(f => f.File).Distinct(StringComparer.OrdinalIgnoreCase))}").ToList();
+        lines.InsertRange(0, reasons);
+        lines.AddRange((drawn ?? []).Select(d => $"  Save, {who}, drawn: {d}"));
+        lines.AddRange((body ?? []).Select(b => $"  Save, {who}, {b}"));
+        lines.AddRange(SaveRecord.Blocks(handedOver).Select(b => $"  Save, {who}, for the game: {b}"));
+        return lines;
+    }
+
     internal sealed class ListWriter
     {
         private readonly StringBuilder _files = new();
         private readonly StringBuilder _looks = new();
         private readonly StringBuilder _forms = new();
+
+        /// <summary>Where the looks and records written so far end (for NAM.log: what one NPC's Save handed over).</summary>
+        public (int Looks, int Forms) Mark => (_looks.Length, _forms.Length);
+
+        /// <summary>The looks and records written since <paramref name="mark"/>.</summary>
+        public string Since((int Looks, int Forms) mark) => _looks.ToString(mark.Looks, _looks.Length - mark.Looks) + _forms.ToString(mark.Forms, _forms.Length - mark.Forms);
 
         /// <summary>NAM.log in NAM's saved-files folder, which the game part adds to.</summary>
         public string? Log { get; set; }
@@ -1024,6 +1621,17 @@ public static class PicksWriter
         public string? Mo2Ini { get; init; }
         public string? Mo2Profiles { get; init; }
         public bool Vortex { get; init; }
+
+        /// <summary>
+        /// The face next in line being written (null: none): its files and look say which NPC and mod, and the game part
+        /// uses only those of the NPC's highest mod that's on.
+        /// </summary>
+        public (FormKey Npc, string Mod)? Choice { get; set; }
+
+        private void Tag(StringBuilder s)
+        {
+            if (Choice is { } c) s.Append("choice = ").Append(Str(Key(c.Npc))).Append("\nchoice_mod = ").Append(Str(c.Mod)).Append('\n');
+        }
 
         public override string ToString() =>
             "# Written by NPC Appearance Manager. NAM's game part applies these picks when Skyrim starts.\n\n" +
@@ -1043,6 +1651,7 @@ public static class PicksWriter
             if (mod is { NexusId: { } id })
                 _files.Append("mod_id = ").Append(id).Append("\nin_mod = ").Append(Str(Path.GetRelativePath(mod.Path, path))).Append('\n');
             // An add-on's file is served like any other, whether its mod is enabled or disabled (as face mods' files are).
+            Tag(_files);
             _files.Append('\n');
         }
 
@@ -1051,14 +1660,19 @@ public static class PicksWriter
         /// or disabled).
         /// </summary>
         public void Look(FormKey target, INpcGetter source, FormList forms, bool raceBody, IReadOnlyList<string> faces, FormKey? speaksAs, string? name,
-            IReadOnlyList<FormKey>? bodyRaces = null, IReadOnlySet<string>? faceShapes = null)
+            IReadOnlyList<FormKey>? bodyRaces = null, IReadOnlySet<string>? faceShapes = null, bool height = true, FormKey? voice = null,
+            IReadOnlyList<Recast.Layer>? paintOverlays = null, bool renamed = false, (INpcGetter Face, bool RaceBody, bool On)? withRace = null)
         {
             var s = _looks.Append("[[looks]]\ntarget = ").Append(Str(Key(target))).Append('\n');
+            Tag(s);
             // Its face files: the game part leaves the NPC as it is when one of them can't be found.
             s.Append("faces = [").Append(string.Join(", ", faces.Select(Str))).Append("]\n");
             // The shapes its face mesh is made of: the game part checks the head drawn in game has them.
             if (faceShapes is { Count: > 0 })
                 s.Append("face_shapes = [").Append(string.Join(", ", faceShapes.Order(StringComparer.OrdinalIgnoreCase).Select(Str))).Append("]\n");
+            if (paintOverlays is { Count: > 0 })
+                s.Append("paint_overlays = [").Append(string.Join(", ", paintOverlays.Select(l =>
+                    $"{{ node = {Str(l.Slot)}, texture = {Str(l.Texture)}{(l.Tint is { } t ? $", tint = {t}" : "")}, alpha = {Num(l.Alpha)} }}"))).Append("]\n");
             s.Append("head_parts = [").Append(string.Join(", ", source.HeadParts.Where(h => !h.IsNull).Select(h => Str(forms.Use(h.FormKey, typeof(IHeadPartGetter)))))).Append("]\n");
             // A hair colour the game won't have is left out: the NPC keeps its own, rather than the whole look.
             if (forms.Has(source.HairColor.FormKey, typeof(IColorRecordGetter))) Ref(s, "hair_color", source.HairColor.FormKey, typeof(IColorRecordGetter), forms);
@@ -1068,17 +1682,29 @@ public static class PicksWriter
                 s.Append("body_races = [").Append(string.Join(", ", bodyRaces.Select(r => Str(Key(r))))).Append("]\n");
             Ref(s, "head_texture", source.HeadTexture.FormKey, typeof(ITextureSetGetter), forms);
             Ref(s, "race", source.Race.FormKey, typeof(IRaceGetter), forms);
+            // The same look with a mod's own race: the game part uses these instead of the ones above while that race is in the game.
+            if (withRace is { } custom)
+                s.Append("with_race = { race = ").Append(Str(Key(custom.Face.Race.FormKey)))
+                    .Append(", head_parts = [").Append(string.Join(", ", custom.Face.HeadParts.Where(h => !h.IsNull).Select(h => Str(forms.Use(h.FormKey, typeof(IHeadPartGetter))))))
+                    .Append("], skin = ").Append(Str(custom.RaceBody ? "none" : custom.Face.WornArmor.IsNull ? "" : forms.Use(custom.Face.WornArmor.FormKey, typeof(IArmorGetter))))
+                    .Append(", head_texture = ").Append(Str(custom.Face.HeadTexture.IsNull ? "" : forms.Use(custom.Face.HeadTexture.FormKey, typeof(ITextureSetGetter))))
+                    .Append(", body_races = [], on = ").Append(custom.On ? "true" : "false").Append(" }\n"); // on: at this Save
             if (speaksAs is { } v) Ref(s, "speaks_as", v, typeof(IVoiceTypeGetter), forms);
-            s.Append("height = ").Append(Num(source.Height)).Append('\n');
+            if (voice is { } own) Ref(s, "voice", own, typeof(IVoiceTypeGetter), forms);
+            if (height) s.Append("height = ").Append(Num(source.Height)).Append('\n');
             s.Append("weight = ").Append(Num(source.Weight)).Append('\n');
             s.Append("female = ").Append(IsFemale(source) ? "true" : "false").Append('\n');
             if (source.TextureLighting is { } c) s.Append($"body_tint = [{c.R}, {c.G}, {c.B}]\n");
             if (name != null) s.Append("name = ").Append(Str(name)).Append('\n');
+            // A name you gave: Recast's and SkyPatcher's names for it are left out in game, as with a face.
+            if (renamed) s.Append("renamed = true\n");
             s.Append('\n');
         }
 
-        public void Rename(FormKey target, string name) =>
-            _looks.Append("[[looks]]\ntarget = ").Append(Str(Key(target))).Append("\nname = ").Append(Str(name)).Append("\n\n");
+        public void Rename(FormKey target, string name)
+        {
+            _looks.Append("[[looks]]\ntarget = ").Append(Str(Key(target))).Append("\nname = ").Append(Str(name)).Append("\nrenamed = true\n\n");
+        }
 
         public void Form(IMajorRecordGetter record)
         {

@@ -19,8 +19,7 @@ public static class InternalRendererFactory
             _instance?.Retarget(setup, plugins);
             return _instance ??= new InternalRendererGenerator(setup, plugins);
         }
-        catch (Exception ex)
-        {
+        catch (Exception ex) { Core.Logging.NamLog.Failed(ex);
             MugshotService.Log("Internal renderer failed to start: " + ex);
             return null;
         }
