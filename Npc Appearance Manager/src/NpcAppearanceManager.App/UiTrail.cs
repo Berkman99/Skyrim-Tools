@@ -22,6 +22,15 @@ internal static class UiTrail
         EventManager.RegisterClassHandler(typeof(Selector), Selector.SelectionChangedEvent, new SelectionChangedEventHandler(Selected), true);
         EventManager.RegisterClassHandler(typeof(Window), UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(MouseUp), true);
         EventManager.RegisterClassHandler(typeof(TextBox), UIElement.LostKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(Typed), true);
+        EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler(Opened), true);
+    }
+
+    // Every window NAM opens (its own questions, Select Mod Manager), and that it was closed.
+    private static void Opened(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Window window || window == Application.Current?.MainWindow) return;
+        NamLog.Write($"NAM opens the window '{Core.Text.ColorText.Plain(window.Title)}'.");
+        window.Closed += (_, _) => NamLog.Write($"The window '{Core.Text.ColorText.Plain(window.Title)}' is closed{(window.DialogResult is { } ok ? ok ? " (accepted)" : " (cancelled)" : "")}.");
     }
 
     private static void Write(string line) => NamLog.Write("You: " + line);

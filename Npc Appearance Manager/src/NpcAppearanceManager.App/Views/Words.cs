@@ -85,9 +85,18 @@ public static class Message
 {
     public static MessageBoxResult Show(Window owner, string text, string title, MessageBoxButton buttons = MessageBoxButton.OK,
         MessageBoxImage image = MessageBoxImage.None, MessageBoxResult preset = MessageBoxResult.None) =>
-        MessageBox.Show(owner, ColorText.Plain(text), title, buttons, image, preset);
+        Logged(text, () => MessageBox.Show(owner, ColorText.Plain(text), title, buttons, image, preset));
 
     public static MessageBoxResult Show(string text, string title, MessageBoxButton buttons = MessageBoxButton.OK,
         MessageBoxImage image = MessageBoxImage.None, MessageBoxResult preset = MessageBoxResult.None) =>
-        MessageBox.Show(ColorText.Plain(text), title, buttons, image, preset);
+        Logged(text, () => MessageBox.Show(ColorText.Plain(text), title, buttons, image, preset));
+
+    // Every message NAM shows is in NAM.log, with your answer.
+    private static MessageBoxResult Logged(string text, Func<MessageBoxResult> show)
+    {
+        Core.Logging.NamLog.Write("NAM shows a message: " + ShownLog.OneLine(text));
+        var answer = show();
+        Core.Logging.NamLog.Write($"You: answered {answer}");
+        return answer;
+    }
 }

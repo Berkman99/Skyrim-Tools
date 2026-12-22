@@ -45,7 +45,7 @@ public sealed class ModFolder
         try
         {
             var meta = System.IO.Path.Combine(folder, "meta.ini");
-            if (!File.Exists(meta)) return null;
+            if (!File.Exists(meta)) return null; // expected: not every mod has one
             foreach (var line in File.ReadLines(meta))
             {
                 if (!line.StartsWith("modid=", StringComparison.OrdinalIgnoreCase)) continue;
@@ -54,7 +54,7 @@ public sealed class ModFolder
         }
         catch (IOException failure) { Core.Logging.NamLog.Failed(failure); }
         catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
-        return null;
+        return null; // expected: no number in it
     }
 
     /// <summary>A mod's page on Nexus, from its number there.</summary>
@@ -72,7 +72,7 @@ public sealed class ModFolder
         try
         {
             var meta = System.IO.Path.Combine(Path, "meta.ini");
-            if (!File.Exists(meta)) return null;
+            if (!File.Exists(meta)) return null; // expected: not every mod has one
             foreach (var line in File.ReadLines(meta))
             {
                 string? Value(string key) => line.StartsWith(key, StringComparison.OrdinalIgnoreCase) ? line[key.Length..].Trim().Trim('"') : null;
@@ -165,6 +165,9 @@ public sealed class GameSetup
     /// <summary>No mod manager: every mod was copied into Data.</summary>
     public bool IsNoManager => Manager == ModManager.None;
 
+    /// <summary>Mods that are on in the profile but whose folder isn't there, so NAM has nothing of them.</summary>
+    public IReadOnlyList<string> MissingMods { get; private init; } = [];
+
     /// <summary>
     /// Mod Organizer is on another profile than this one: run from it, NAM sees that profile's mods in Data, not this one's
     /// (see <see cref="IsModsFile"/>).
@@ -197,6 +200,7 @@ public sealed class GameSetup
         var entries = ProfileFiles.ReadModList(profileDir)
             .Where(m => m.State != ModListState.Unmanaged).ToList();
 
+        var missing = new List<string>();
         var all = new List<ModFolder>();
         for (int i = 0; i < entries.Count; i++)
         {
@@ -204,7 +208,12 @@ public sealed class GameSetup
             if (e.IsSeparator) continue;
             var path = System.IO.Path.Combine(instance.ModsDirectory, e.Name);
             // Outputs of this tool (enabled or not) aren't mods to pick from.
-            if (!Directory.Exists(path) || OutputMarker.IsOutputFolder(path)) continue;
+            if (!Directory.Exists(path))
+            {
+                if (e.State == ModListState.Enabled) missing.Add(e.Name);
+                continue;
+            }
+            if (OutputMarker.IsOutputFolder(path)) continue;
             bool enabled = e.State == ModListState.Enabled;
             all.Add(new ModFolder
             {
@@ -243,6 +252,7 @@ public sealed class GameSetup
             Mo2 = instance,
             ProfileName = profile,
             ProfileDirectory = profileDir,
+            MissingMods = missing,
             HowFound = howFound,
             AllMods = all,
             LoadOrder = BuildLoadOrder(gameFolder, ProfileFiles.ReadPlugins(profileDir)),
@@ -479,10 +489,12 @@ public sealed class GameSetup
         {
             if (GameLocations.TryGetGameFolder(GameRelease.SkyrimSE, out DirectoryPath path)) return path.Path;
         }
-        catch
+        catch (Exception failure)
         {
+            Core.Logging.NamLog.Failed(failure);
             // Mutagen's lookup can throw on unusual Steam setups; fall through.
         }
+        Core.Logging.NamLog.Once("Steam doesn't know a Skyrim Special Edition folder.");
         return null;
     }
 

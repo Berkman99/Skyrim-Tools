@@ -80,6 +80,7 @@ public static partial class VortexProfiles
                 catch (Exception failure) when (failure is JsonException or KeyNotFoundException or InvalidOperationException) { Logging.NamLog.Failed(failure); }
             return (id, profile?.Id == id ? profile : null);
         }
+        Logging.NamLog.Once("Vortex's logs don't say which profile is active.");
         return null;
     }
 
@@ -97,7 +98,11 @@ public static partial class VortexProfiles
     private static (Dictionary<string, VortexProfile>, string?)? ReadBackup()
     {
         var folder = new DirectoryInfo(Path.Combine(Home, "temp", "state_backups_full"));
-        if (!folder.Exists || folder.GetFiles("*.json").MaxBy(f => f.LastWriteTimeUtc) is not { } file) return null;
+        if (!folder.Exists || folder.GetFiles("*.json").MaxBy(f => f.LastWriteTimeUtc) is not { } file)
+        {
+            Logging.NamLog.Once("Vortex has no backup of its profiles to read.");
+            return null;
+        }
         using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var json = JsonDocument.Parse(stream);
         var found = new Dictionary<string, VortexProfile>();
@@ -116,7 +121,11 @@ public static partial class VortexProfiles
     private static (Dictionary<string, VortexProfile>, string?)? ReadState()
     {
         var folder = Path.Combine(Home, "state.v2");
-        if (!Directory.Exists(folder)) return null;
+        if (!Directory.Exists(folder))
+        {
+            Logging.NamLog.Once($"Vortex's saved profiles aren't there: {folder}");
+            return null;
+        }
         var vortexOpen = FolderOverride == null && Process.GetProcessesByName("Vortex").Length > 0;
         Dictionary<string, string> state;
         try { state = LevelDb.Read(folder, withLog: !vortexOpen, key => key.StartsWith("persistent###profiles###"u8) || key.StartsWith("settings###profiles###"u8)
@@ -142,7 +151,11 @@ public static partial class VortexProfiles
             // A mod's folder is its id, unless Vortex says otherwise.
             ((HashSet<string>)profile.ModsOn).Add(Text(state.GetValueOrDefault($"persistent###mods###{Game}###{parts[4]}###installationPath")) ?? parts[4]);
         }
-        if (found.Count == 0) return null;
+        if (found.Count == 0)
+        {
+            Logging.NamLog.Once("Vortex's saved state has no Skyrim profile.");
+            return null;
+        }
         return (found, Text(state.GetValueOrDefault($"settings###profiles###lastActiveProfile###{Game}")));
     }
 }

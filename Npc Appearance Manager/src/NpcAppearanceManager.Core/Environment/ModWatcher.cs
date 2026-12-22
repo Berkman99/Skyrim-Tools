@@ -11,6 +11,9 @@ public sealed class ModWatcher : IDisposable
     private readonly object _lock = new();
     private readonly HashSet<string> _paths = new(StringComparer.OrdinalIgnoreCase);
     private bool _changed, _everything;
+    private readonly List<string> _notWatched = [];
+    private DateTime? _last;
+    private readonly DateTime _since = DateTime.Now;
 
     /// <summary>Raised (on a background thread) when something changed.</summary>
     public event Action? Changed;
@@ -53,12 +56,17 @@ public sealed class ModWatcher : IDisposable
             watcher.EnableRaisingEvents = true;
             _watchers.Add(watcher);
         }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex); }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex); _notWatched.Add($"{mo2.IniPath} ({ex.Message})"); }
     }
 
     private void Watch(string folder, bool subfolders)
     {
-        if (!Directory.Exists(folder)) return;
+        if (!Directory.Exists(folder))
+        {
+            _notWatched.Add($"{folder} (not there)");
+            Core.Logging.NamLog.Once($"NAM can't notice changes in {folder}: it isn't there.");
+            return;
+        }
         try
         {
             var watcher = new FileSystemWatcher(folder)
@@ -75,7 +83,7 @@ public sealed class ModWatcher : IDisposable
             watcher.EnableRaisingEvents = true;
             _watchers.Add(watcher);
         }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex); }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex); _notWatched.Add($"{folder} ({ex.Message})"); }
     }
 
     private void Note(string? path)
@@ -84,10 +92,19 @@ public sealed class ModWatcher : IDisposable
         lock (_lock)
         {
             _changed = true;
+            _last = DateTime.Now;
             if (path == null) _everything = true;
             else _paths.Add(path);
         }
         Changed?.Invoke();
+    }
+
+    /// <summary>For NAM.log, when a change wasn't noticed: what Windows told NAM, and what isn't watched.</summary>
+    public string Explain()
+    {
+        lock (_lock)
+            return (_last is { } last ? $"the last change Windows told NAM about was at {last:HH:mm:ss}" : $"Windows told NAM about no change since {_since:HH:mm:ss}, when it began to watch") +
+                (_notWatched.Count > 0 ? $"; not watched: {string.Join(", ", _notWatched)}" : "");
     }
 
     /// <summary>Whether anything changed since the last <see cref="Take"/>.</summary>

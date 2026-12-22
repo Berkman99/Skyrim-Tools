@@ -15,6 +15,7 @@ public partial class App : Application
         base.OnStartup(e);
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         NamLog.Write($"==== NAM {version?.ToString(3)} started ====");
+        Core.Environment.Mo2Detector.LogOpened(e.Args);
         DispatcherUnhandledException += OnUnhandled;
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {

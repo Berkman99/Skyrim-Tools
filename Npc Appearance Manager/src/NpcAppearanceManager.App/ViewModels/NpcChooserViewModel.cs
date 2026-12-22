@@ -260,6 +260,12 @@ public partial class LookTileViewModel : ObservableObject
     /// <summary>Hover text of <see cref="PictureStatus"/>, when there's more to say (null: none).</summary>
     [ObservableProperty] private string? _pictureStatusHover;
 
+    /// <summary>The picture's file, for NAM.log's checks (null: none shown).</summary>
+    internal string? ShownFrom { get; private set; }
+
+    /// <summary>When its picture was shown, or found missing (null: still loading).</summary>
+    internal DateTime? LoadedAt { get; private set; }
+
     public LookTileViewModel(NpcChooserViewModel owner, string modName, NpcLook? look, FormKey npc, TileKind kind)
     {
         _owner = owner;
@@ -382,6 +388,8 @@ public partial class LookTileViewModel : ObservableObject
                 var image = await _owner.LoadWebBitmapAsync(path, ct);
                 if (ct.IsCancellationRequested) return;
                 Image = image;
+                ShownFrom = image == null ? null : _owner.SavedFrom(path);
+                LoadedAt = DateTime.UtcNow;
                 var none = image == null; // not the picture itself: that would keep it in memory
                 LiveText.Set(this, "PictureStatus", () => PictureStatus = none ? NamText.Get("Pick faces / No mugshot") : "");
                 return;
@@ -400,6 +408,7 @@ public partial class LookTileViewModel : ObservableObject
     {
         if (path == null)
         {
+            LoadedAt = DateTime.UtcNow;
             var why = OnlineLook == null ? _owner.WhyNotRendered(ModName, Look, Npc) : NotRendered.No;
             // FaceFinder may still have this face, so nothing is wrong yet.
             var waits = _owner.RenderingWaits || (why != NotRendered.No && _owner.WaitsForFaceFinder);
@@ -417,6 +426,8 @@ public partial class LookTileViewModel : ObservableObject
         var image = await _owner.LoadBitmapAsync(path);
         if (ct.IsCancellationRequested) return;
         Image = image;
+        ShownFrom = path;
+        LoadedAt = DateTime.UtcNow;
         var unreadable = image == null; // not the picture itself: that would keep it in memory
         LiveText.Set(this, "PictureStatus", () => PictureStatus = unreadable ? NamText.Get("Pick faces / Mugshot unreadable") : "");
     }
@@ -670,6 +681,7 @@ public partial class NpcChooserViewModel : ObservableObject
         RedrawView();
         FillRaces();
         FilterChanged?.Invoke();
+        _main.CheckScreenSoon();
     }
 
     /// <summary>
@@ -901,6 +913,9 @@ public partial class NpcChooserViewModel : ObservableObject
         if (path == null || ct.IsCancellationRequested) return null;
         return await LoadBitmapAsync(path);
     }
+
+    /// <summary>The file a FaceFinder picture was saved to (null: not known).</summary>
+    internal string? SavedFrom(string url) => _webSaves.TryGetValue(url, out var save) && save.IsCompletedSuccessfully ? save.Result : null;
 
     /// <summary>A picture already on disk for this look, found without waiting (null if there's none yet).</summary>
     public string? FindSaved(string modName, NpcLook? look, FormKey npc) => _main.Mugshots.FindSaved(modName, look, npc);
@@ -1334,9 +1349,15 @@ public partial class NpcChooserViewModel : ObservableObject
     /// <summary>Starts loading the tiles' pictures (and finding pluginless faces' plugins).</summary>
     public void LoadTiles(IReadOnlyList<LookTileViewModel> tiles, CancellationToken ct)
     {
-        foreach (var tile in tiles)
-            _ = tile.LoadImageAsync(ct);
+        _ = ThenCheck(tiles.Select(tile => tile.LoadImageAsync(ct)).ToList());
         _ = FindFacePluginsAsync(tiles.Where(t => t.Kind == TileKind.Look && t.Look is { IsFacesOnly: true }).ToList(), ct);
+    }
+
+    // LoadImageAsync never fails: it says so itself.
+    private async Task ThenCheck(List<Task> loading)
+    {
+        await Task.WhenAll(loading);
+        _main.CheckScreenSoon();
     }
 
     private IReadOnlyList<NpcLook> FacesOf(FormKey npc) => _index.Npcs.FirstOrDefault(n => n.FormKey == npc)?.Looks ?? [];
@@ -1635,10 +1656,12 @@ public partial class NpcChooserViewModel : ObservableObject
         ShowTiles(SelectedNpc);
     }
 
+    internal static string SummaryText(int picked) => picked == 1 ? NamText.Get("Pick faces / 1 face picked") : NamText.Get("Pick faces / Faces picked", ("count", picked.ToString("N0")));
+
     private void UpdateSummary()
     {
         var picked = Rows.Count(r => r.IsPicked);
-        LiveText.Set(this, "Summary", () => Summary = picked == 1 ? NamText.Get("Pick faces / 1 face picked") : NamText.Get("Pick faces / Faces picked", ("count", picked.ToString("N0"))));
+        LiveText.Set(this, "Summary", () => Summary = SummaryText(picked));
         ResetPickCommand.NotifyCanExecuteChanged();
     }
 
@@ -1864,6 +1887,7 @@ public partial class NpcChooserViewModel : ObservableObject
     {
         _inUseQueued = false;
         WorkOutInUse();
+        _main.CheckScreenSoon();
         _tracked.RemoveAll(w => !w.TryGetTarget(out _));
         foreach (var weak in _tracked)
             if (weak.TryGetTarget(out var tile)) tile.RefreshInUse();

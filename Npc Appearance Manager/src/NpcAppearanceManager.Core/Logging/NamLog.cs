@@ -140,6 +140,15 @@ public static class NamLog
         if (first && !capped) Write(line);
     }
 
+    private static readonly HashSet<string> Said = new(StringComparer.Ordinal);
+
+    /// <summary>Something NAM can't use or does without, looked at many times a run: written once.</summary>
+    public static void Once(string line)
+    {
+        lock (Lock) if (!Said.Add(line)) return;
+        Write(line);
+    }
+
     private const int PerKind = 50;
     private static readonly Dictionary<string, int> Kinds = new(StringComparer.Ordinal);
 

@@ -17,7 +17,7 @@ public static class Mo2Detector
         var fromArgs = FromArguments(args);
         if (fromArgs != null) return fromArgs;
 
-        var mo2Exe = FindAncestor("ModOrganizer.exe");
+        var mo2Exe = OpenedBy.Mo2Exe;
         if (mo2Exe != null)
         {
             var exeDir = Path.GetDirectoryName(mo2Exe)!;
@@ -28,7 +28,7 @@ public static class Mo2Detector
                 return new Detection(instance, instance.SelectedProfile, "Launched from Mod Organizer 2");
             }
         }
-        return null;
+        return null; // expected: LogOpened writes why
     }
 
     /// <summary>Supports: --mo2 "path\to\ModOrganizer.ini" [--profile "Name"]</summary>
@@ -40,9 +40,13 @@ public static class Mo2Detector
             if (args[i].Equals("--mo2", StringComparison.OrdinalIgnoreCase)) ini = args[i + 1];
             if (args[i].Equals("--profile", StringComparison.OrdinalIgnoreCase)) profile = args[i + 1];
         }
-        if (ini == null) return null;
+        if (ini == null) return null; // expected: opened without it
         if (Directory.Exists(ini)) ini = Path.Combine(ini, "ModOrganizer.ini");
-        if (!File.Exists(ini)) return null;
+        if (!File.Exists(ini))
+        {
+            Core.Logging.NamLog.Once($"The command line names a Mod Organizer that isn't there: {ini}");
+            return null;
+        }
         var instance = Mo2Instance.Load(ini);
         return new Detection(instance, profile ?? instance.SelectedProfile, "Command-line argument");
     }
@@ -51,46 +55,125 @@ public static class Mo2Detector
     /// Finds ModOrganizer.ini for a given ModOrganizer.exe folder: portable instance first,
     /// then the global instance currently selected in MO2's registry settings.
     /// </summary>
-    public static string? FindIniForExecutable(string exeDir)
+    /// <param name="looked">Gets each place looked in and what was there, for NAM.log.</param>
+    public static string? FindIniForExecutable(string exeDir, List<string>? looked = null)
     {
         var portableIni = Path.Combine(exeDir, "ModOrganizer.ini");
-        if (File.Exists(Path.Combine(exeDir, "portable.txt")) && File.Exists(portableIni)) return portableIni;
+        bool portable = File.Exists(Path.Combine(exeDir, "portable.txt")), hasIni = File.Exists(portableIni);
+        looked?.Add($"{portableIni} ({(hasIni ? "there" : "not there")}, {(portable ? "with" : "no")} portable.txt)");
+        if (portable && hasIni) return portableIni;
 
         var current = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Mod Organizer Team\Mod Organizer", "CurrentInstance", null) as string;
         var instancesRoot = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "ModOrganizer");
         if (!string.IsNullOrEmpty(current))
         {
             var globalIni = Path.Combine(instancesRoot, current, "ModOrganizer.ini");
+            looked?.Add($"{globalIni} ({(File.Exists(globalIni) ? "there" : "not there")}, the instance Mod Organizer has open)");
             if (File.Exists(globalIni)) return globalIni;
         }
 
-        return File.Exists(portableIni) ? portableIni : null;
+        else looked?.Add("Mod Organizer has no instance of its own list open");
+
+        return hasIni ? portableIni : null;
     }
 
     /// <summary>Whether this program was opened from Vortex (as one of its tools).</summary>
-    public static bool LaunchedFromVortex() => FindAncestor("Vortex.exe") != null;
+    public static bool LaunchedFromVortex() => OpenedBy.VortexExe != null;
 
-    /// <summary>Walks up the parent-process chain looking for a program (e.g. ModOrganizer.exe).</summary>
-    private static string? FindAncestor(string exeName)
+    /// <summary>What opened NAM: Mod Organizer or Vortex (null: neither), and every program up the line, for NAM.log.</summary>
+    internal sealed record Opener(string? Mo2Exe, string? VortexExe, IReadOnlyList<string> Line);
+
+    // Looked up once: the program that opened NAM can close while NAM is open.
+    private static Opener OpenedBy => _openedBy.Value;
+    private static readonly Lazy<Opener> _openedBy = new(() => ReadOpener(System.Environment.GetCommandLineArgs()));
+
+    /// <summary>With it NAM starts itself again: the mod manager that opened it first. The new NAM's own opener is the old NAM, closed by then.</summary>
+    private const string OpenedByArgument = "--opened-by";
+
+    /// <summary>What NAM starts itself again with.</summary>
+    public static string[] RestartArguments(IReadOnlyList<string> args) => RestartArguments(args, OpenedBy.Mo2Exe ?? OpenedBy.VortexExe);
+
+    internal static string[] RestartArguments(IReadOnlyList<string> args, string? managerExe)
     {
+        var kept = args.ToList();
+        var at = kept.IndexOf(OpenedByArgument);
+        if (at >= 0) kept.RemoveRange(at, Math.Min(2, kept.Count - at));
+        return managerExe == null ? [.. kept] : [.. kept, OpenedByArgument, managerExe];
+    }
+
+    internal static Opener ReadOpener(IReadOnlyList<string> args)
+    {
+        static bool Is(string? path, string exe) => path != null && Path.GetFileName(path).Equals(exe, StringComparison.OrdinalIgnoreCase);
+        for (var i = 0; i < args.Count - 1; i++)
+            if (args[i] == OpenedByArgument && (Is(args[i + 1], "ModOrganizer.exe") || Is(args[i + 1], "Vortex.exe")))
+                return new(Is(args[i + 1], "ModOrganizer.exe") ? args[i + 1] : null, Is(args[i + 1], "Vortex.exe") ? args[i + 1] : null, ["NAM, starting itself again", args[i + 1]]);
+        var line = Ancestors();
+        return new(line.FirstOrDefault(p => Is(p, "ModOrganizer.exe")), line.FirstOrDefault(p => Is(p, "Vortex.exe")), line);
+    }
+
+    /// <summary>NAM.log, at each start: what opened NAM, and whether that's a mod manager NAM can use, or why not.</summary>
+    public static void LogOpened(IReadOnlyList<string> args)
+    {
+        try
+        {
+            foreach (var line in Explain(OpenedBy, Detect(args)?.Instance.IniPath, FilesMixedInBy())) Core.Logging.NamLog.Write(line);
+        }
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure); }
+    }
+
+    internal static IEnumerable<string> Explain(Opener opener, string? ini, string? mixedInBy)
+    {
+        yield return "Opened by: " + (opener.Line.Count == 0 ? "unknown (Windows doesn't say)" : string.Join(" < ", opener.Line)) + ".";
+        if (ini != null) yield return $"Mod Organizer: recognised, its instance is {ini}.";
+        else if (opener.Mo2Exe is { } exe)
+        {
+            var looked = new List<string>();
+            FindIniForExecutable(Path.GetDirectoryName(exe)!, looked);
+            yield return $"Mod Organizer: it opened NAM ({exe}), but NOT recognised: no ModOrganizer.ini found. Looked in: {string.Join("; ", looked)}.";
+        }
+        else if (mixedInBy != null)
+            yield return $"Doesn't match: Mod Organizer runs NAM (its {mixedInBy} is in it), but none of the programs that opened NAM is called ModOrganizer.exe, so it's NOT recognised.";
+        else yield return "Mod Organizer: it didn't open NAM.";
+        if (opener.VortexExe != null) yield return $"Vortex: it opened NAM ({opener.VortexExe}).";
+    }
+
+    /// <summary>Mod Organizer's own file inside every program it runs (null: it doesn't run NAM). It says so whatever Mod Organizer's program is called.</summary>
+    internal static string? FilesMixedInBy()
+    {
+        var module = GetModuleHandle("usvfs_x64.dll");
+        if (module == IntPtr.Zero) return null; // expected: not run by Mod Organizer
+        var path = new System.Text.StringBuilder(1024);
+        return GetModuleFileName(module, path, path.Capacity) > 0 ? path.ToString() : "usvfs_x64.dll";
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string name);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetModuleFileName(IntPtr module, System.Text.StringBuilder path, int size);
+
+    /// <summary>The programs that opened NAM: the one that did, the one that opened that, and so on.</summary>
+    private static List<string> Ancestors()
+    {
+        var line = new List<string>();
         try
         {
             int pid = System.Environment.ProcessId;
             for (int depth = 0; depth < 5; depth++)
             {
                 int parent = GetParentProcessId(pid);
-                if (parent <= 0) return null;
-                var path = GetProcessPath(parent);
-                if (path != null && Path.GetFileName(path).Equals(exeName, StringComparison.OrdinalIgnoreCase))
-                    return path;
+                if (parent <= 0) break;
+                line.Add(GetProcessPath(parent) ?? $"a program that's closed or can't be asked (number {parent})");
                 pid = parent;
             }
         }
-        catch (Exception failure) { Core.Logging.NamLog.Failed(failure);
-            // Detection is best-effort; the caller falls back to other methods.
-        }
-        return null;
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure); } // the caller falls back to other methods
+        return line;
     }
+
+    /// <summary>Where Mod Organizer is running from (empty: it isn't running).</summary>
+    public static IReadOnlyList<string> RunningMo2() =>
+        Process.GetProcessesByName("ModOrganizer").Select(p => { using (p) return GetProcessPath(p.Id) ?? "ModOrganizer.exe"; }).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     public static bool IsMo2Running(Mo2Instance instance)
     {
@@ -100,7 +183,7 @@ public static class Mo2Detector
             if (path == null || instance.ExecutableDirectory == null) return true;
             if (string.Equals(Path.GetDirectoryName(path), instance.ExecutableDirectory, StringComparison.OrdinalIgnoreCase)) return true;
         }
-        return false;
+        return false; // expected: it isn\'t running
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -131,7 +214,7 @@ public static class Mo2Detector
     private static int GetParentProcessId(int pid)
     {
         var handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-        if (handle == IntPtr.Zero) return -1;
+        if (handle == IntPtr.Zero) return -1; // expected: that program is closed
         try
         {
             var info = new ProcessBasicInformation();
@@ -144,7 +227,7 @@ public static class Mo2Detector
     private static string? GetProcessPath(int pid)
     {
         var handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-        if (handle == IntPtr.Zero) return null;
+        if (handle == IntPtr.Zero) return null; // expected: that program is closed (said in the line)
         try
         {
             var sb = new System.Text.StringBuilder(1024);

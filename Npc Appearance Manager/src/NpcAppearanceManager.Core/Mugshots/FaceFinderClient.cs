@@ -14,6 +14,10 @@ public sealed record FaceFinderFace(string ModName, string ImageUrl, DateTime Up
 
     /// <summary>The NPC: "0A2C8E:skyrim.esm" style (see <see cref="FaceFinderCatalog.NpcKey"/>).</summary>
     public string? NpcKey { get; init; }
+
+    /// <summary>Another FaceFinder mod has the same name, so this one's pictures are saved in a folder with its id too (set by <see cref="FaceFinderCatalog.Faces"/>).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SharesName { get; internal set; }
 }
 
 /// <summary>A mod FaceFinder has faces for.</summary>
