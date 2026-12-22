@@ -4,6 +4,8 @@ using System.Windows.Data;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NpcAppearanceManager.Core.Settings;
+using NpcAppearanceManager.Core.Text;
+using NpcAppearanceManager.App.Views;
 
 namespace NpcAppearanceManager.App.ViewModels;
 
@@ -122,6 +124,7 @@ public partial class FaceCopyViewModel : ObservableObject
         }
         if (oldValue != null) oldValue.IsCopyTarget = false;
         if (newValue != null) newValue.IsCopyTarget = true;
+        Chooser.InUseChanged(); // "In use" leaves out NPC 1's own use
         if (_started && newValue != null) Chooser.SelectedNpc = newValue;
         // NPC 1 with a copied face: the NPC it came from is picked as NPC 2, showing that face. Otherwise no faces
         // show until NPC 2 is picked.
@@ -228,7 +231,7 @@ public partial class FaceCopyViewModel : ObservableObject
         var owner = Application.Current.MainWindow!;
         if (tile.IsUnavailable)
         {
-            MessageBox.Show(owner, tile.UnavailableMessage, AppSettings.AppName);
+            Views.Message.Show(owner, tile.UnavailableMessage, AppSettings.AppName);
             return;
         }
         if (tile.IsSelected) // NPC 1's copied face already: both lists go to their NPCs
@@ -236,11 +239,12 @@ public partial class FaceCopyViewModel : ObservableObject
             ScrollToPickedRequested?.Invoke();
             return;
         }
-        if (tile.Kind == TileKind.Missing) return; // NPC 1's copied face already, its mod not installed anymore
+        // NPC 1's copied face already, its mod not installed anymore; except the own face of an NPC whose mod isn't installed.
+        if (tile.Kind == TileKind.Missing && !Source.Entry.NotInstalled) return;
         var key = tile.Key;
-        if (tile.OnlineLook == null && Source.CopyableLook(key) == null)
+        if (!tile.IsNotInstalled && Source.CopyableLook(key) == null)
         {
-            MessageBox.Show(owner, "In the game this NPC gets a random face each time it appears, so there's no single face to copy.", AppSettings.AppName);
+            Views.Message.Show(owner, NamText.Get("Pop-ups / Random face, nothing to copy"), AppSettings.AppName);
             return;
         }
         Chooser.SetCopy(Target, (Source, key));
@@ -285,10 +289,21 @@ public partial class FaceCopyViewModel : ObservableObject
         _main.SaveSettings();
     }
 
+    /// <summary>After NAM text.nam was saved: the filters' own choices in their new words.</summary>
+    internal void RewordPicks(NpcChooserViewModel.FilterWords old, NpcChooserViewModel.FilterWords now)
+    {
+        _sourceGenderFilter = NpcChooserViewModel.Swap(_sourceGenderFilter, old, now);
+        _sourceRaceFilter = NpcChooserViewModel.Swap(_sourceRaceFilter, old, now);
+        _sourceModFilter = NpcChooserViewModel.Swap(_sourceModFilter, old, now);
+        OnPropertyChanged(nameof(SourceGenderFilter));
+        OnPropertyChanged(nameof(SourceRaceFilter));
+        OnPropertyChanged(nameof(SourceModFilter));
+    }
+
     partial void OnSourceGenderFilterChanged(string value)
     {
         RefreshSource();
-        _main.Settings.CopyGenderFilter = value;
+        _main.Settings.CopyGenderFilter = NpcChooserViewModel.SavedGender(value);
         _main.SaveSettings();
     }
 
@@ -356,7 +371,7 @@ public partial class FaceCopyViewModel : ObservableObject
     private void UpdateSummary()
     {
         var copied = Chooser.CopiedCount;
-        Summary = copied == 1 ? "1 face copied" : $"{copied:N0} faces copied";
+        LiveText.Set(this, "Summary", () => Summary = copied == 1 ? NamText.Get("Copy faces / 1 face copied") : NamText.Get("Copy faces / Faces copied", ("count", copied.ToString("N0"))));
     }
 
     /// <summary>Takes the copied face off NPC 1 (its pick in Pick faces applies again).</summary>
@@ -379,8 +394,8 @@ public partial class FaceCopyViewModel : ObservableObject
     private void ResetPicks()
     {
         var copied = Chooser.Rows.Where(r => r.HasCopy).ToList();
-        var answer = MessageBox.Show(Application.Current.MainWindow!,
-            $"Are you sure? This takes off every copied face ({copied.Count:N0} NPCs). Your picks in step 2 and your names stay.",
+        var answer = Views.Message.Show(Application.Current.MainWindow!,
+            NamText.Get("Copy faces · pop-ups / Remove all copies", ("count", copied.Count.ToString("N0"))),
             AppSettings.AppName, MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (answer != MessageBoxResult.Yes) return;
         foreach (var row in copied) Chooser.SetCopy(row, null);

@@ -20,6 +20,26 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(CommonLibSSE)
 
+# DirectXTex, to read the skin textures NAM gives an NPC for the seam check (built here, without its tools and samples).
+# The copy vcpkg already downloaded is used when it's there; else GitHub's.
+set(BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(BUILD_SAMPLE OFF CACHE BOOL "" FORCE)
+set(BUILD_DX11 OFF CACHE BOOL "" FORCE)
+set(BUILD_DX12 OFF CACHE BOOL "" FORCE)
+set(BC_USE_OPENMP OFF CACHE BOOL "" FORCE)
+set(ENABLE_SPECTRE_MITIGATION OFF CACHE BOOL "" FORCE)
+file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/vcpkg/downloads/Microsoft-DirectXTex-may2026.tar.gz" NAM_DIRECTXTEX_LOCAL)
+if(NOT EXISTS "${NAM_DIRECTXTEX_LOCAL}")
+    set(NAM_DIRECTXTEX_LOCAL https://github.com/microsoft/DirectXTex/archive/refs/tags/may2026.tar.gz)
+endif()
+FetchContent_Declare(
+    DirectXTex
+    URL "${NAM_DIRECTXTEX_LOCAL}"
+    URL_HASH SHA256=204ae68a66fb15d87867d836efbac9ae5aa799ca2a1867024d96a8168fa3651f
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+)
+FetchContent_MakeAvailable(DirectXTex)
+
 find_package(tomlplusplus CONFIG REQUIRED)
 find_package(lz4 CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)
@@ -33,7 +53,20 @@ add_library(${PROJECT_NAME} SHARED
     src/Files/Archive.h
     src/Files/Redirect.cpp
     src/Files/Redirect.h
+    src/Files/PatchFiles.cpp
+    src/Files/PatchFiles.h
+    src/Files/Trim.cpp
+    src/Files/Trim.h
+    src/Log/Checks.cpp
+    src/Log/Checks.h
+    src/Log/Hooks.cpp
+    src/Log/Hooks.h
+    src/Log/FileSink.cpp
+    src/Log/Record.cpp
+    src/Log/Record.h
     src/Log/Trail.cpp
+    src/Log/Watch.cpp
+    src/Log/Watch.h
     src/Log/Trail.h
     src/Picks/Forms.cpp
     src/Picks/Forms.h
@@ -49,6 +82,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE src ${DETOURS_INCLUDE_DIRS})
 target_precompile_headers(${PROJECT_NAME} PRIVATE src/PCH.h)
 target_link_libraries(${PROJECT_NAME} PRIVATE
     CommonLibSSE::CommonLibSSE
+    DirectXTex
     tomlplusplus::tomlplusplus
     lz4::lz4
     ZLIB::ZLIB

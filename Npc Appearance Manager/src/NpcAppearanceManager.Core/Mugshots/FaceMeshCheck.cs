@@ -33,8 +33,7 @@ public static class FaceMeshCheck
                 if (max - min > MaxShapeHeight) return true;
             }
         }
-        catch
-        {
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure);
             // An unreadable mesh is left to the renderer.
         }
         return false;

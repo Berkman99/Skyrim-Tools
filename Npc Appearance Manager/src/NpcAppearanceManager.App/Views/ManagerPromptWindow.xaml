@@ -1,7 +1,7 @@
 <Window x:Class="NpcAppearanceManager.App.Views.ManagerPromptWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:t="clr-namespace:NpcAppearanceManager.App.Views"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Select Mod Manager" Width="380" SizeToContent="Height" ResizeMode="NoResize"
+        Title="{t:T 'Mod manager window / Select Mod Manager (window title)'}" Width="380" SizeToContent="Height" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="{StaticResource WindowBrush}" Foreground="{StaticResource TextBrush}" FontFamily="Segoe UI" FontSize="13">
     <Window.Resources>
@@ -32,12 +32,12 @@
         </Style>
     </Window.Resources>
     <StackPanel Margin="20">
-        <TextBlock Text="Which mod manager do you use for Skyrim?" Margin="0,0,0,14" />
-        <RadioButton x:Name="Mo2" Content="Mod Organizer 2" Style="{StaticResource Choice}" />
-        <RadioButton x:Name="VortexChoice" Content="Vortex" Style="{StaticResource Choice}" />
-        <RadioButton x:Name="NoManager" Content="No manager" Style="{StaticResource Choice}" />
-        <TextBlock Text="You can change this later in Settings." Style="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0" />
-        <Button Content="OK" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" Padding="22,6" Margin="0,14,0,0"
+        <t:Words Text="{t:T 'Mod manager window / Which mod manager do you use…'}" Margin="0,0,0,14" />
+        <RadioButton x:Name="Mo2" Content="{t:T 'Mod manager window / Mod Organizer 2'}" Style="{StaticResource Choice}" />
+        <RadioButton x:Name="VortexChoice" Content="{t:T 'Mod manager window / Vortex'}" Style="{StaticResource Choice}" />
+        <RadioButton x:Name="NoManager" Content="{t:T 'Mod manager window / No manager'}" Style="{StaticResource Choice}" />
+        <t:Words Text="{t:T 'Mod manager window / You can change this later in…'}" Style="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0" />
+        <Button Content="{t:T 'Mod manager window / OK'}" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" Padding="22,6" Margin="0,14,0,0"
                 IsDefault="True" Click="Confirm" />
     </StackPanel>
 </Window>

@@ -122,7 +122,7 @@ internal sealed class RecordView
         {
             var read = OwnerOf(copies[0].Plugin);
             foreach (var copy in copies)
-                if (!string.Equals(copy.Owner.Path, read?.Path, StringComparison.OrdinalIgnoreCase) &&copy.File.Npcs.RecordCache.TryGetValue(npc) is { } record)
+                if (!string.Equals(copy.Owner.Path, read?.Path, StringComparison.OrdinalIgnoreCase) && Scanning.PluginRecords.Npc(copy.File, npc) is { } record)
                     yield return (copy.Plugin, record, copy.Owner, Place(copy.Plugin));
         }
     }

@@ -17,6 +17,13 @@ public sealed class LoadTimings
     private string? _step;
     private long _stepStart;
     private long _nested;
+    private readonly List<(string Step, TimeSpan Took)> _done = [];
+
+    /// <summary>Every step that ended and how long it took ("step 4.2 s, ..."), for NAM.log.</summary>
+    public string Steps()
+    {
+        lock (_lock) return string.Join(", ", _done.Select(d => $"{d.Step.ToLowerInvariant()} {Format(d.Took)}"));
+    }
 
     /// <summary>Ends the step under way (see <see cref="End"/>) and starts timing the next one.</summary>
     public void Start(string step)
@@ -64,6 +71,7 @@ public sealed class LoadTimings
         {
             if (_step == null) return;
             var took = Stopwatch.GetElapsedTime(_stepStart);
+            _done.Add((_step, took));
             if (took >= SlowStep) NamLog.Write(Describe($"{_step} took {Format(took)}.", "Slowest"));
             _step = null;
         }

@@ -97,7 +97,7 @@ public partial class SearchDropdown : UserControl
     private void SetText(string text)
     {
         _settingText = true;
-        try { Input.Text = text; }
+        try { Input.Text = Core.Text.ColorText.Plain(text); } // a text box can't show colors
         finally { _settingText = false; }
     }
 
@@ -128,7 +128,7 @@ public partial class SearchDropdown : UserControl
     {
         if (_settingText || _view == null) return;
         var text = Input.Text.Trim();
-        _view.Filter = text.Length == 0 ? null : o => o?.ToString()?.Contains(text, StringComparison.CurrentCultureIgnoreCase) == true;
+        _view.Filter = text.Length == 0 ? null : o => o?.ToString() is { } name && Core.Text.ColorText.Plain(name).Contains(text, StringComparison.CurrentCultureIgnoreCase);
         DropPopup.IsOpen = true;
         List.SelectedIndex = List.Items.Count > 0 ? 0 : -1;
         if (List.SelectedItem != null) List.ScrollIntoView(List.SelectedItem);

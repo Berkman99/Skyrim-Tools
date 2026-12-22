@@ -9,6 +9,7 @@ using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Cache;
 using Mutagen.Bethesda.Plugins.Records;
 using Mutagen.Bethesda.Skyrim;
+using NpcAppearanceManager.Core.Build;
 using NpcAppearanceManager.Core.Environment;
 using NpcAppearanceManager.Core.Mugshots;
 using NpcAppearanceManager.Core.Scanning;
@@ -67,6 +68,50 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
         _dataFolder.Setup = setup;
         _bsa.Setup = setup;
         _renderer?.InvalidateCaches();
+        if (!_checkedOldPictures)
+        {
+            _checkedOldPictures = true;
+            var (checkSetup, checkPlugins) = (setup, plugins);
+            _ = Task.Run(() => ForgetPicturesMissingFiles(checkSetup, checkPlugins));
+        }
+    }
+
+    private static bool _checkedOldPictures;
+
+    /// <summary>
+    /// Once: deletes pictures made before faces got the files their face mesh names from any installed mod (Pandorable's
+    /// alternative faces' eyes and hair, from Pandorable's NPCs while it's off), so they're made again with them.
+    /// </summary>
+    private static void ForgetPicturesMissingFiles(GameSetup setup, PluginCache plugins)
+    {
+        try
+        {
+            var folder = Path.Combine(AppSettings.CacheFolder, "Generated pictures", MugshotGeneratorKind.InternalRenderer.ToString());
+            var done = Path.Combine(folder, "Checked for other mods' files 2.txt");
+            if (!Directory.Exists(folder) || File.Exists(done)) return;
+            static string Safe(string name) => string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            var mods = setup.AllMods.Where(m => !m.IsGameDataFolder).GroupBy(m => Safe(m.Name), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            int deleted = 0;
+            foreach (var modFolder in Directory.EnumerateDirectories(folder))
+            {
+                if (!mods.TryGetValue(Path.GetFileName(modFolder), out var mod)) continue;
+                var known = PicksWriter.ResourceModsOf(setup, plugins, mod).Select(m => m.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var archives = ArchiveHelper.LoadedArchives(mod.Archives, mod.Plugins.ToList()).Select(a => Path.Combine(mod.Path, a)).ToList();
+                foreach (var picture in Directory.EnumerateFiles(modFolder, "*.png", SearchOption.AllDirectories))
+                {
+                    var plugin = Path.GetFileName(Path.GetDirectoryName(picture)!);
+                    var nif = $@"meshes\actors\character\facegendata\facegeom\{plugin}\{Path.GetFileNameWithoutExtension(picture)}.nif";
+                    var loose = Path.Combine(mod.Path, nif);
+                    var files = File.Exists(loose) ? NifTextures.Read(loose)
+                        : archives.FirstOrDefault(a => ArchiveHelper.Find(a, nif) != null) is { } archive ? NifTextures.ReadFromArchive(archive, nif) : null;
+                    if (files == null || !PicksWriter.HoldersOf(setup, plugins, mod, Textures(files)).Any(h => !known.Contains(h.Path))) continue;
+                    try { File.Delete(picture); deleted++; } catch (IOException failure) { Core.Logging.NamLog.Failed(failure); } catch (UnauthorizedAccessException failure) { Core.Logging.NamLog.Failed(failure); }
+                }
+            }
+            File.WriteAllText(done, $"{deleted} picture(s) made again with files from other mods.");
+        }
+        catch (Exception ex) { NpcAppearanceManager.Core.Logging.NamLog.Repeated("Old pictures check failed", $"Checking old pictures failed: {ex.Message}"); }
     }
 
     public async Task<bool> GenerateAsync(NpcLook look, string outputPng, CancellationToken ct)
@@ -82,7 +127,14 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
                 var head = look.Faces.NifLoosePath ?? Extract(look.Faces.NifArchive, FaceGenPaths.NifPath(look.FaceNpc), temp) ?? FaceGenPaths.NifPath(look.FaceNpc);
                 var tint = look.Faces.DdsLoosePath ?? Extract(look.Faces.DdsArchive, FaceGenPaths.DdsPath(look.FaceNpc), temp) ?? FaceGenPaths.DdsPath(look.FaceNpc);
                 var paths = Resolve(look, linkCache, head, tint);
-                if (paths == null) return false;
+                var missing = new List<string>();
+                var missingMeshes = new List<string>();
+                var steps = new List<string>();
+                if (paths == null)
+                {
+                    NpcAppearanceManager.Core.Logging.NamLog.Write($"Mugshot of {look.FaceNpc} ({look.ModName}) not drawn: its record or face mesh couldn't be read.");
+                    return false;
+                }
 
                 var request = new OffscreenRenderRequest
                 {
@@ -95,12 +147,14 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
                     Camera = File.Exists(head) && FaceMeshCheck.HasStrayVertices(head) ? HeadOnlyFraming : PortraitFraming,
                     EnableNormalMapHack = true,
                     UseModdedFallbackTextures = true,
-                    AdditionalScopes = BuildScopes(look),
+                    AdditionalScopes = BuildScopes(look, head),
                     AllowLoadOrderFallback = true,
                     VanillaLooseOverridesBsa = true,
                     VanillaLooseOverridesModLoose = false,
                     RenderMissingTextureAsWireframe = false,
                     Cancellation = ct,
+                    MissingTexturePathsOut = missing,
+                    MissingMeshPathsOut = missingMeshes,
                     EnableToneMapping = true,
                     EnableShadows = true,
                     SoftenShadowEdges = true,
@@ -124,9 +178,13 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
                     DaylightBoostIntensity = 1.1f,
                     EnableBloom = true,
                     BloomIntensity = 0.7f,
+                    // Its camera framing steps are left out: how it aims the camera, nothing about the face or its files.
+                    DiagnosticLog = line => { if (!line.Contains("[Framing]", StringComparison.Ordinal)) lock (steps) steps.Add(line); },
                 };
                 await _renderer.PrewarmAsync(request);
                 var png = await _renderer.RenderToPngAsync(request);
+                LogMissing(look, head, paths, missingMeshes, missing);
+                LogDrawn(look, request, png, steps);
                 if (png == null || png.Length == 0) return false;
                 await File.WriteAllBytesAsync(outputPng, png, ct);
                 return true;
@@ -135,7 +193,7 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
         finally
         {
             _slots.Release();
-            try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { }
+            try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch (Exception failure) { Core.Logging.NamLog.Failed(failure); }
         }
     }
 
@@ -193,21 +251,40 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
     }
 
     /// <summary>Vanilla data first, then the look's own mod folder (the renderer searches last-to-first).</summary>
-    private IReadOnlyList<RenderScope> BuildScopes(NpcLook look)
+    private IReadOnlyList<RenderScope> BuildScopes(NpcLook look, string head)
     {
         var vanilla = PluginNames.BaseMasters.Concat(_setup.LoadOrder.Select(k => k.FileName.String)
             .Where(p => p.StartsWith("cc", StringComparison.OrdinalIgnoreCase) && _setup.PluginOwner(p) == null)).ToList();
         var scopes = new List<RenderScope> { new(_setup.DataFolder, vanilla) };
         if (look.Source.Mod.IsGameDataFolder) return scopes;
 
+        // The mods with the files the face mesh names (hair, eyes, brows, makeup) that its face mod and the game don't
+        // have, on or off: ranked below the game's own files, so they only fill what's missing (the first in the list
+        // must stay the game's own: the renderer treats it as Skyrim's files).
+        var holders = HoldersOf(look, head);
+        if (holders.Count > 0)
+            NpcAppearanceManager.Core.Logging.NamLog.Write($"Mugshot of {look.FaceNpc} ({look.ModName}): textures it doesn't have from {string.Join(", ", holders.Select(h => h.Name + (h.IsEnabled ? "" : " (off)")))}.");
+        foreach (var mod in holders.Reverse())
+            scopes.Add(new RenderScope(mod.Path, mod.TopPlugins.ToList()) { DeprioritizeBelowDataFolder = true });
+
         // Mods the look builds on: the one that adds the NPC, and the ones the look's plugins list as masters
         // (e.g. a patch's textures usually live in the main mod). Outside MO2's virtual Data folder these
         // files would otherwise be invisible to the renderer.
+        // The mods with the look's other hair, eyes and head part files (its resource mods, on or off): the one with the
+        // most of them last, so its file shows when two have it.
+        foreach (var mod in PicksWriter.ResourceModsOf(_setup, _plugins, look.Source.Mod).Reverse())
+            scopes.Add(new RenderScope(mod.Path, mod.TopPlugins.ToList()));
+
         var helpers = new List<ModFolder>();
         void AddOwner(string plugin)
         {
             var owner = _setup.PluginOwner(plugin);
-            if (owner != null && owner != look.Source.Mod && !helpers.Contains(owner)) helpers.Add(owner);
+            if (owner == null) return;
+            // An update of a mod may only have the plugin, its archives being in the main mod (Interesting NPCs' 4.54 Update):
+            // the mods with the plugin's archives count too.
+            foreach (var mod in _setup.AllMods.Where(m => !m.IsGameDataFolder && m.TopPlugins.Contains(plugin, StringComparer.OrdinalIgnoreCase)
+                                                          && m.Archives.Any(x => ArchiveHelper.IsOwnedBy(x, plugin))).Append(owner))
+                if (mod != look.Source.Mod && !helpers.Contains(mod)) helpers.Add(mod);
         }
         AddOwner(look.FaceNpc.ModKey.FileName);
         foreach (var master in look.Source.Plugins.SelectMany(p => p.Masters)) AddOwner(master);
@@ -219,12 +296,96 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
         return scopes;
     }
 
+    /// <summary>
+    /// The face's own files (its face mesh, its hair, the textures the face mesh names) the mugshot was drawn without, in
+    /// NAM.log, with who has each: no installed mod, or a mod the mugshot didn't take it from. The body, the skeleton and
+    /// other race files aren't the face, so they're left out.
+    /// </summary>
+    private void LogMissing(NpcLook look, string head, ResolvedNpcMeshPaths paths, IEnumerable<string> meshes, IEnumerable<string> textures)
+    {
+        var faceMeshes = new[] { paths.HeadMeshPath, paths.HairMeshPath }.OfType<string>().Select(NifTextures.NormalizeDataPath).ToList();
+        var faceTextures = File.Exists(head) ? Textures(NifTextures.Read(head)).Select(NifTextures.NormalizeDataPath).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
+        var missing = meshes.Select(NifTextures.NormalizeDataPath)
+            .Where(m => faceMeshes.Any(f => f.EndsWith(m, StringComparison.OrdinalIgnoreCase)))
+            .Concat(textures.Select(NifTextures.NormalizeDataPath).Where(faceTextures.Contains))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (missing.Count == 0) return;
+        var byWho = missing.GroupBy(f => PicksWriter.WhoHas(_setup, _plugins, look.Source.Mod, f) ?? "");
+        NpcAppearanceManager.Core.Logging.NamLog.Write($"Mugshot of {look.FaceNpc} ({look.ModName}) drawn without " + string.Join("; ",
+            byWho.Select(g => string.Join(", ", g) + (g.Key == "" ? " (no installed mod has it)" : $" (in {g.Key}, which the mugshot didn't use)"))));
+    }
+
+    /// <summary>
+    /// A drawn mugshot in NAM.log: every file NAM handed the mugshot maker, the mods it may take files from (in order), and
+    /// every list it reported back (files missing, taken from the game's folder...). Read from the request itself, so a value
+    /// added later is in it too. Each different one once ("same as before").
+    /// </summary>
+    private static void LogDrawn(NpcLook look, OffscreenRenderRequest request, byte[]? png, List<string> steps)
+    {
+        var lines = new List<string>
+        {
+            "  Files: " + NpcAppearanceManager.Core.Logging.Describe.Of(request.MeshPaths),
+            "  Takes files from, last first: " + string.Join(" < ", (request.AdditionalScopes ?? []).Select(s => Path.GetFileName(s.FolderPath.TrimEnd('\\')) +
+                (s.DeprioritizeBelowDataFolder ? " (below the game's)" : ""))),
+        };
+        foreach (var property in typeof(OffscreenRenderRequest).GetProperties().Where(p => p.Name.EndsWith("Out", StringComparison.Ordinal)))
+            if (property.GetValue(request) is System.Collections.IEnumerable list and not string && list.Cast<object?>().Select(o => o?.ToString()).OfType<string>().Distinct().ToList() is { Count: > 0 } items)
+                lines.Add($"  {Words(property.Name[..^3])}: {string.Join(", ", items)}");
+        lock (steps)
+            if (steps.Count > 0) lines.Add("  Mugshot maker said: " + string.Join(" | ", steps.Distinct()));
+        if (png is not { Length: > 0 }) lines.Add("  It made no picture.");
+        var id = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", lines))))[..10];
+        var who = $"Mugshot of {look.FaceNpc} ({look.ModName}) drawn";
+        if (NpcAppearanceManager.Core.Logging.NamLog.Contains($"(#{id})"))
+        {
+            NpcAppearanceManager.Core.Logging.NamLog.Write($"{who}: same as before (#{id}).");
+            return;
+        }
+        NpcAppearanceManager.Core.Logging.NamLog.Write($"{who} (#{id}):");
+        foreach (var line in lines) NpcAppearanceManager.Core.Logging.NamLog.Write(line);
+    }
+
+    /// <summary>"MissingTexturePaths" -> "missing texture paths".</summary>
+    private static string Words(string name) =>
+        System.Text.RegularExpressions.Regex.Replace(name, "(?<!^)([A-Z])", " $1").ToLowerInvariant() is var words ? char.ToUpperInvariant(words[0]) + words[1..] : name;
+
+    private IReadOnlyList<ModFolder> HoldersOf(NpcLook look, string head) =>
+        File.Exists(head) ? PicksWriter.HoldersOf(_setup, _plugins, look.Source.Mod, Textures(NifTextures.Read(head))) : [];
+
+    /// <summary>A mesh's textures only: what a picture shows (not its hair physics settings).</summary>
+    private static IEnumerable<string> Textures(IEnumerable<string> files) => files.Where(f => f.EndsWith(".dds", StringComparison.OrdinalIgnoreCase));
+
     private ResolvedNpcMeshPaths? Resolve(NpcLook look, ILinkCache<ISkyrimMod, ISkyrimModGetter> linkCache, string headPath, string tintPath)
     {
         // The look's own plugins win over the load order, so the picture shows that mod's version.
         var modPlugins = look.Source.Plugins
             .Select(p => look.Source.Mod.IsGameDataFolder ? _plugins.Get(p.FileName) : _plugins.GetByPath(look.Source.Mod.PluginPath(p.FileName)))
             .OfType<ISkyrimModGetter>().Reverse().ToList();
+        // Then the plugins they're built on (and theirs) that aren't in the game, from the installed mod that has them: a
+        // resource mod needn't be on (High Poly NPC Overhaul's hair is a wig in its resource plugin's skins).
+        var masters = new List<string>();
+        var pending = new Queue<ISkyrimModGetter>(modPlugins);
+        void AddIfOff(string master)
+        {
+            if (_setup.IsActive(master) || masters.Contains(master, StringComparer.OrdinalIgnoreCase)) return;
+            masters.Add(master);
+            if (_setup.ResolvePluginPath(master) is not { } path || _plugins.GetByPath(path) is not { } plugin) return;
+            modPlugins.Add(plugin);
+            pending.Enqueue(plugin);
+        }
+        void AddMasters()
+        {
+            while (pending.Count > 0)
+                foreach (var master in pending.Dequeue().ModHeader.MasterReferences.Select(m => m.Master.FileName.String).Reverse())
+                    AddIfOff(master);
+        }
+        AddMasters();
+        // The plugin that adds the NPC, for a face mod without a plugin (Botox for Interesting NPCs while that mod is off).
+        if (!look.Source.Plugins.Any(p => p.FileName.Equals(look.FaceNpc.ModKey.FileName, StringComparison.OrdinalIgnoreCase)))
+        {
+            AddIfOff(look.FaceNpc.ModKey.FileName);
+            AddMasters();
+        }
 
         T? Get<T>(IFormLinkGetter<T> link) where T : class, IMajorRecordGetter
         {
@@ -237,6 +398,7 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
         // An original look uses its own source's version of the record (the one its face was made for).
         var npc = look.RecordFrom is { } from
             ? linkCache.ResolveAllContexts<INpc, INpcGetter>(look.Npc).FirstOrDefault(c => from.Contains(c.ModKey))?.Record
+              ?? Get(look.FaceNpc.ToLink<INpcGetter>()) // its mod is off
             : Get(look.FaceNpc.ToLink<INpcGetter>());
         if (npc == null) return null;
         var sex = npc.Configuration.Flags.HasFlag(NpcConfiguration.Flag.Female) ? RenderSex.Female : RenderSex.Male;
@@ -398,7 +560,7 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
                 src.CopyTo(dst);
                 return true;
             }
-            catch (Exception ex) { error = ex.Message; return false; }
+            catch (Exception ex) { Core.Logging.NamLog.Failed(ex); error = ex.Message; return false; }
         }
 
         /// <summary>Archives the game loads, latest plugin first.</summary>
@@ -428,7 +590,7 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
 
     private sealed class NullLogger : ICharacterViewerLogger
     {
-        public void LogMessage(string message) { }
+        public void LogMessage(string message) { } // the renderer's settings and steps: missing files come from the request's lists
         public void LogError(string message) => Write(message);
         public void LogError(string message, Exception ex) => Write(message + " " + ex.Message);
         public IDisposable PushDiagnosticSink(Action<string>? sink) => new Noop();

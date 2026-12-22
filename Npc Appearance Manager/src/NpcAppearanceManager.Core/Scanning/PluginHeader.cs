@@ -25,7 +25,7 @@ public sealed class PluginHeader
     public static PluginHeader? TryRead(string path)
     {
         try { return Read(path); }
-        catch { return null; }
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure); return null; }
     }
 
     public static PluginHeader Read(string path)

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using NpcAppearanceManager.Core.Build;
 using NpcAppearanceManager.Core.Environment;
+using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.Core.Scanning;
 
@@ -49,7 +50,7 @@ public static class ModPreScanner
             if (mod.TopLevelFiles.Any(OutputMarker.IsMarkerFile)) return;
             results.Add(ScanOne(mod, setup));
             var n = Interlocked.Increment(ref done);
-            if (n % 100 == 0) progress?.Report($"Checked {n} of {folders.Count} mods...");
+            if (n % 100 == 0) progress?.Report(NamText.Get("Loading / Checked mods", ("number", n), ("count", folders.Count)));
         });
 
         return results.OrderByDescending(r => r.Mod.Priority).ToList();

@@ -1,8 +1,10 @@
 ﻿#include "PCH.h"
 
 #include "Files/Redirect.h"
+#include "Log/Record.h"
 
 #include "Files/Archive.h"
+#include "Log/Hooks.h"
 #include "Log/Trail.h"
 
 #include <Windows.h>
@@ -27,6 +29,7 @@ namespace NAM::Files::Redirect
         std::unordered_map<std::string, Target> g_targets;
         std::unordered_set<std::string>         g_sources;  // the served loose files, lower case
         std::unordered_set<std::string>         g_missing;  // listed game paths whose file isn't there (Data-relative, lower case)
+        std::unordered_map<std::string, std::string> g_outcome;  // listed game path -> what NAM does with it and why (for NAM.log)
 
         // A mod folder's Nexus ID: Mod Organizer keeps it in the folder's meta.ini ("modid="), Vortex in the folder's
         // name ("Name-12376-4-1-1637004719", or "Name 266 4.3.9c 2026-09-05T22-22Z lNkz9LChN").
@@ -211,15 +214,13 @@ namespace NAM::Files::Redirect
             return reader;
         }
 
-        // Served files the game has opened (not counting NAM's own check at start): a face file is opened the first time
-        // the game loads that face.
+        // Served files the game has opened: a face file is opened the first time the game loads that face.
         std::mutex                          g_openedLock;
         std::unordered_set<const Target*>   g_openedByGame;
-        thread_local bool                   t_selfCheck = false;
 
         HANDLE Open(const Target& a_target, DWORD a_access, DWORD a_share, LPSECURITY_ATTRIBUTES a_security, DWORD a_disposition, DWORD a_flags, HANDLE a_template)
         {
-            if (!t_selfCheck) {
+            {
                 std::scoped_lock lock(g_openedLock);
                 g_openedByGame.insert(&a_target);
             }
@@ -371,20 +372,6 @@ namespace NAM::Files::Redirect
             return g_findFirstW(a_name, a_data);
         }
 
-        std::vector<char> Head(const Target& a_target, std::size_t a_count)
-        {
-            if (!a_target.entry.empty()) {
-                auto bytes = Archive::Read(a_target.file, a_target.entry).value_or(std::vector<char>{});
-                bytes.resize(std::min(bytes.size(), a_count));
-                return bytes;
-            }
-            std::vector<char> bytes(a_count);
-            std::ifstream     in(a_target.file, std::ios::binary);
-            in.read(bytes.data(), static_cast<std::streamsize>(a_count));
-            bytes.resize(static_cast<std::size_t>(in.gcount()));
-            return bytes;
-        }
-
         std::string LowerText(std::string a_text)
         {
             for (auto& c : a_text) {
@@ -432,6 +419,49 @@ namespace NAM::Files::Redirect
         // The mods on in the profile being played (lower case), read when the list is: none when NAM can't tell.
         std::optional<std::unordered_set<std::string>> g_modsOn;
 
+        // Each mod's place in Mod Organizer's mod list of the profile being played (lower case; 0 is the top, the highest
+        // priority). Empty without Mod Organizer: then the order NAM wrote is used.
+        std::unordered_map<std::string, std::size_t> g_modPlace;
+
+        // The face next in line chosen for each "Don't use" mod's NPC (its key): the mod's name, lower case ("": original).
+        std::unordered_map<std::string, std::string> g_chosen;
+
+        // For each NPC with faces next in line, the one of the highest mod that's on; its original when none is.
+        void Choose(const toml::table& a_list)
+        {
+            const auto* looks = a_list["looks"].as_array();
+            if (!looks) {
+                return;
+            }
+            // NPC key -> (place, the order written, mod) of the best face found so far.
+            std::unordered_map<std::string, std::tuple<std::size_t, std::size_t, std::string>> best;
+            std::size_t written = 0;
+            for (const auto& node : *looks) {
+                const auto* entry = node.as_table();
+                const auto  npc = entry ? (*entry)["choice"].value<std::string>() : std::nullopt;
+                const auto  mod = npc ? (*entry)["choice_mod"].value<std::string>() : std::nullopt;
+                if (!npc || !mod) {
+                    continue;
+                }
+                const auto name = LowerText(*mod);
+                ++written;
+                if (!name.empty() && g_modsOn && !g_modsOn->contains(name)) {
+                    continue;
+                }
+                const auto place = name.empty() ? SIZE_MAX : (g_modPlace.contains(name) ? g_modPlace.at(name) : SIZE_MAX - 1);
+                const auto candidate = std::make_tuple(place, written, name);
+                if (const auto it = best.find(*npc); it == best.end() || candidate < it->second) {
+                    best[*npc] = candidate;
+                }
+            }
+            for (const auto& [npc, face] : best) {
+                g_chosen[npc] = std::get<2>(face);
+            }
+            if (!best.empty()) {
+                SKSE::log::info("\"Don't use\" mods: {} NPCs get their next face in line.", best.size());
+            }
+        }
+
         std::optional<std::unordered_set<std::string>> ModsOn(const toml::table& a_list)
         {
             if (a_list["mo2_ini"].value<std::string>()) {
@@ -442,8 +472,12 @@ namespace NAM::Files::Redirect
                 std::ifstream                   list(*profile / L"modlist.txt");
                 std::unordered_set<std::string> on;
                 for (std::string line; std::getline(list, line);) {
-                    if (line.starts_with('+')) {
-                        on.insert(LowerText(Trimmed(std::string_view{ line }.substr(1))));
+                    if (line.starts_with('+') || line.starts_with('-')) {
+                        const auto mod = LowerText(Trimmed(std::string_view{ line }.substr(1)));
+                        g_modPlace.try_emplace(mod, g_modPlace.size());
+                        if (line.starts_with('+')) {
+                            on.insert(mod);
+                        }
                     }
                 }
                 SKSE::log::info("Mod Organizer profile \"{}\": {} mods on.", Narrow(profile->filename().c_str()), on.size());
@@ -548,7 +582,10 @@ namespace NAM::Files::Redirect
         void HookLooseList()
         {
             REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_BSResource__LooseFileLocation[0] };
+            static const void* original = nullptr;
+            Hooks::Watch("the game's loose file listing", Hooks::Kind::kPointer, reinterpret_cast<const void*>(vtable.address() + 5 * sizeof(void*)), &original);
             ListLoose::original = vtable.write_vfunc(5, ListLoose::Hook);
+            original = reinterpret_cast<const void*>(ListLoose::original.address());
         }
     }
 
@@ -556,6 +593,17 @@ namespace NAM::Files::Redirect
     {
         // Hook where the game asks Windows for a file (Windows functions, the same in every game version), and the
         // game's list of loose files.
+        const auto watch = [](std::string_view a_name, auto& a_original) {
+            Hooks::Watch(a_name, Hooks::Kind::kFunctionStart, reinterpret_cast<const void*>(a_original), reinterpret_cast<const void* const*>(&a_original));
+        };
+        watch("Windows' CreateFileA", g_createFileA);
+        watch("Windows' CreateFileW", g_createFileW);
+        watch("Windows' GetFileAttributesA", g_getAttributesA);
+        watch("Windows' GetFileAttributesW", g_getAttributesW);
+        watch("Windows' GetFileAttributesExA", g_getAttributesExA);
+        watch("Windows' GetFileAttributesExW", g_getAttributesExW);
+        watch("Windows' FindFirstFileA", g_findFirstA);
+        watch("Windows' FindFirstFileW", g_findFirstW);
         DetourTransactionBegin();
         DetourUpdateThread(GetCurrentThread());
         Attach(g_createFileA, &HookCreateFileA);
@@ -575,16 +623,14 @@ namespace NAM::Files::Redirect
     {
         std::size_t missing = 0;
         g_modsOn = ModsOn(a_list);
-        const auto& modsOn = g_modsOn;
+        Choose(a_list);
         if (const auto* files = a_list["files"].as_array()) {
             for (const auto& node : *files) {
                 const auto* entry = node.as_table();
-                if (!entry) {
-                    continue;
-                }
-                const auto game = (*entry)["game"].value<std::string>();
-                const auto from = (*entry)["from"].value<std::string>();
+                const auto  game = entry ? (*entry)["game"].value<std::string>() : std::nullopt;
+                const auto  from = entry ? (*entry)["from"].value<std::string>() : std::nullopt;
                 if (!game || !from) {
+                    SKSE::log::warn("A [[files]] entry without its game path or file: {}", entry ? Record::Entry(*entry) : "not a table");
                     continue;
                 }
                 const auto key = Lower(*game);
@@ -593,18 +639,22 @@ namespace NAM::Files::Redirect
                     SKSE::log::warn("Not a meshes or textures path: {}", *game);
                     continue;
                 }
+                auto& why = g_outcome[std::string{ tail }];
+                if (!IsChosen(*entry)) {
+                    // Next-in-line faces of one NPC share their game paths: the chosen one's outcome stands.
+                    if (why.empty() || why.starts_with("not used")) why = std::format("not used: it's the next-in-line face from {}, and {} is the one chosen", (*entry)["choice_mod"].value_or(""s), ChosenFor(*entry));
+                    continue;
+                }
                 auto path = std::filesystem::path(Wide(*from));
                 if (!std::filesystem::exists(path)) {
                     // The mod was renamed since Save: found again by its Nexus ID, the file at the same place in it.
                     const auto id = (*entry)["mod_id"].value<std::int64_t>();
                     const auto inMod = (*entry)["in_mod"].value<std::string>();
                     const auto moved = id && inMod ? InRenamedMod(path, static_cast<int>(*id), std::filesystem::path(Wide(*inMod))) : std::nullopt;
-                    // An add-on removed since Save: the face goes on without it (below), as with the add-on turned off.
-                    if (!moved && (*entry)["add_on"].value<std::string>()) {
-                        SKSE::log::info("{}: its add-on isn't there anymore.", *game);
-                    } else if (!moved) {
+                    if (!moved) {
                         ++missing;
                         g_missing.insert(std::string{ tail });
+                        why = std::format("missing: {} isn't there (its mod was removed or renamed)", *from);
                         SKSE::log::warn("Face file not found (its mod was removed or renamed): {}", *from);
                         continue;
                     } else {
@@ -612,24 +662,7 @@ namespace NAM::Files::Redirect
                         path = *moved;
                     }
                 }
-                // An add-on's file is served only while the add-on's mod is on (its plugin checked or not); otherwise the
-                // face mod's own file is.
-                if (const auto addOn = (*entry)["add_on"].value<std::string>(); addOn && (!std::filesystem::exists(path) || (modsOn && !modsOn->contains(LowerText(*addOn))))) {
-                    if (const auto without = (*entry)["without"].value<std::string>()) {
-                        const auto own = std::filesystem::path(Wide(*without));
-                        if (!std::filesystem::exists(own)) {
-                            ++missing;
-                            g_missing.insert(std::string{ tail });
-                            SKSE::log::warn("Face file not found (its mod was removed or renamed): {}", *without);
-                            continue;
-                        }
-                        SKSE::log::info("{}: its add-on is off, so the face mod's own file is used.", *game);
-                        g_targets[std::string{ tail }] = Target{ own.lexically_normal().wstring(), (*entry)["without_entry"].value_or(std::string{}) };
-                    } else {
-                        SKSE::log::info("{}: its add-on is off, so the game's own file is used.", *game);
-                    }
-                    continue;
-                }
+                why = std::format("served from {}{}", Narrow(path.lexically_normal().c_str()), (*entry)["entry"].value<std::string>() ? " (in that archive)" : "");
                 g_targets[std::string{ tail }] = Target{ path.lexically_normal().wstring(), (*entry)["entry"].value_or(std::string{}) };
             }
         }
@@ -663,48 +696,43 @@ namespace NAM::Files::Redirect
         return !tail.empty() && g_missing.contains(std::string{ tail });
     }
 
-    bool IsModOff(std::string_view a_mod)
+    bool IsChosen(const toml::table& a_entry)
     {
-        return g_modsOn && !g_modsOn->contains(LowerText(std::string{ a_mod }));
+        const auto npc = a_entry["choice"].value<std::string>();
+        if (!npc) {
+            return true;
+        }
+        const auto it = g_chosen.find(*npc);
+        return it != g_chosen.end() && it->second == LowerText(a_entry["choice_mod"].value_or(std::string{}));
     }
 
-    void SelfCheck()
+    std::string ChosenFor(const toml::table& a_entry)
     {
-        // Every served file, opened through the game's own loader and compared with its source; only the ones that
-        // fail are listed one by one.
-        std::size_t passed = 0;
-        std::size_t failed = 0;
-        t_selfCheck = true;  // these opens aren't the game loading faces
-        for (const auto& [game, target] : g_targets) {
-            if (g_dropped.contains(game)) {
-                continue;
-            }
-            const auto                   expected = Head(target, 256);
-            RE::BSResourceNiBinaryStream stream(game);
-            if (!stream.good()) {
-                ++failed;
-                SKSE::log::error("Check FAIL (not opened): {}", game);
-                continue;
-            }
-            std::vector<char> got(expected.size());
-            stream.read(got.data(), static_cast<std::uint32_t>(got.size()));
-            if (!expected.empty() && got == expected) {
-                ++passed;
-            } else {
-                ++failed;
-                SKSE::log::error("Check FAIL (other file){}: {}", target.entry.empty() ? "" : " (from archive)", game);
-            }
+        const auto npc = a_entry["choice"].value<std::string>();
+        const auto it = npc ? g_chosen.find(*npc) : g_chosen.end();
+        return it == g_chosen.end() ? "none of its next-in-line faces' mods is on, so none" : it->second.empty() ? "its original face" : std::format("the face from {}", it->second);
+    }
+
+    std::string Outcome(std::string_view a_gamePath)
+    {
+        const auto key = Lower(a_gamePath);
+        const auto tail = std::string{ Tail(key) };
+        const auto it = g_outcome.find(tail);
+        std::string why = it == g_outcome.end() ? "not in the picks list" : it->second;
+        {
+            std::unique_lock lock(g_droppedLock);
+            if (g_dropped.contains(tail)) why += ", then dropped: its NPC keeps its look from the game";
         }
-        // A face file no longer served must still open: the game's own one, as if NAM weren't there.
-        for (const auto& game : g_dropped) {
-            RE::BSResourceNiBinaryStream stream(game);
-            if (!stream.good()) {
-                ++failed;
-                SKSE::log::error("Check FAIL (not opened): {} (left to the game)", game);
-            }
+        return why;
+    }
+
+    std::wstring ServedFrom(std::string_view a_gamePath)
+    {
+        const auto it = g_targets.find(std::string{ Tail(Lower(a_gamePath)) });
+        if (it == g_targets.end()) {
+            return {};
         }
-        t_selfCheck = false;
-        SKSE::log::info("Check: {} face files come from NAM, {} failed.", passed, failed);
+        return it->second.entry.empty() ? it->second.file : it->second.file + L"|" + std::wstring(it->second.entry.begin(), it->second.entry.end());
     }
 
     bool WasServed(std::string_view a_gamePath)

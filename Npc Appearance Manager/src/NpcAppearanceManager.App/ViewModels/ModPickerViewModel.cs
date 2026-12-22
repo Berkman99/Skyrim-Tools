@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows.Data;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.App.ViewModels;
 
@@ -17,7 +18,10 @@ public sealed partial class ModItem : ObservableObject
 
     /// <summary>Only face files, no plugin (every one of its faces).</summary>
     public bool IsPluginless { get; init; }
-    public string CountText => FaceCount == 1 ? "1 face" : $"{FaceCount:N0} faces";
+    public string CountText => IsNotInstalled ? "" : FaceCount == 1 ? NamText.Get("Pick mods / 1 face") : NamText.Get("Pick mods / Faces", ("count", FaceCount.ToString("N0")));
+
+    /// <summary>A mod you set to "Use" or "Don't use" whose folder is gone: kept in the list with your setting.</summary>
+    public bool IsNotInstalled { get; init; }
 
     [ObservableProperty] private ModToggle _toggle;
 
@@ -88,12 +92,20 @@ public partial class ModPickerViewModel : ObservableObject
     {
         _main = main;
         _chooser = chooser;
-        var looks = chooser.Rows.Where(r => !r.Entry.OnlyToCopy).SelectMany(r => r.Entry.Looks);
+        // Every face mod, on or off in the profile: the NPCs Pick faces lists (an NPC a mod that's off adds included).
+        var looks = chooser.Rows.Where(Listed).SelectMany(r => r.Entry.Looks);
         foreach (var group in looks.GroupBy(l => l.ModName)
                      .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase))
             Mods.Add(new ModItem(this, group.Key, group.Count(), !group.First().Source.Mod.IsEnabled, chooser.ToggleOf(group.Key))
             {
                 IsPluginless = group.All(l => l.IsFacesOnly),
+            });
+        // A "Use" or "Don't use" mod never drops out of the list: one that isn't installed shows as "Not installed".
+        var listed = Mods.Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in main.Selections.UseMods.Concat(main.Selections.DontUseMods).Where(listed.Add))
+            Mods.Add(new ModItem(this, name, 0, false, chooser.ToggleOf(name))
+            {
+                IsNotInstalled = main.Setup?.AllMods.Any(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase)) != true,
             });
         _pictureSize = Math.Clamp(main.Settings.ModPictureSize, 120, 400);
         ModsView = new ListCollectionView(Mods) { Filter = Shows };
@@ -101,6 +113,8 @@ public partial class ModPickerViewModel : ObservableObject
         chooser.TogglesChanged += OnTogglesChanged;
         _selectedMod = Mods.FirstOrDefault(m => m.Name == main.Selections.LastPickedMod) ?? Mods.FirstOrDefault();
     }
+
+    private static bool Listed(NpcRowViewModel r) => !r.Entry.OnlyToCopy || r.Entry.FromDisabledMod;
 
     // Nothing hides the selected mod (as in Pick faces' NPC list).
     private bool Shows(object o) => o is ModItem m && (m == SelectedMod ||
@@ -188,7 +202,7 @@ public partial class ModPickerViewModel : ObservableObject
         _tiles = [];
         if (SelectedMod is { } mod && _selectedMods.Count <= 1)
         {
-            var rows = _chooser.Rows.Where(r => !r.Entry.OnlyToCopy && r.Entry.Looks.Any(l => l.ModName == mod.Name))
+            var rows = _chooser.Rows.Where(r => Listed(r) && r.Entry.Looks.Any(l => l.ModName == mod.Name))
                 .OrderBy(r => r.DisplayName, StringComparer.CurrentCultureIgnoreCase);
             foreach (var row in rows)
             {

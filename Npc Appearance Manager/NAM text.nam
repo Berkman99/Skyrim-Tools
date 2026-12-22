@@ -1,0 +1,1199 @@
+==================== MAIN WINDOW ====================
+
+[Top of the window]
+
+# Window title
+NPC Appearance Manager
+
+# Page button 1
+1  Pick mods
+
+# Page button 2
+2  Pick faces
+
+# Page button 3
+3  Copy faces
+
+# Page button 4
+4  Summary
+
+# Settings button
+Settings
+
+
+[Favorites]
+
+# Hover text of the button that opens Favorites
+Your favorite faces. Right-click a face to add it.
+
+# Heading
+Favorites
+
+# Hover text of its close button
+Hide favorites
+
+# Line under the heading
+<gray>Click a face to give it to the NPC you have selected.</gray>
+
+# Line when there are no favorites
+<gray>No favorites yet. Right-click a face and choose "Add to favorites".</gray>
+
+# Right-click menu
+Remove from favorites
+
+# Hover text of its left edge
+Drag to resize
+
+
+[While NAM loads]
+
+# First line
+Checking your mods...
+
+# Checking mods, with count
+Checked {number} of {count} mods...
+
+# Reading a mod
+Reading {mod}...
+
+# Listing NPCs
+Listing every NPC...
+
+# Looking up names, with count
+Looking up NPC names... {number} of {count}
+
+
+==================== PICK MODS ====================
+
+[Top of the page]
+
+# Explanation
+<teal>Use for its NPCs </teal>for face mods you want NAM to serve, they can be disabled in your modlist <white>and </white>still work. <red>Don't use for its NPCs </red>for mods you don't want faces from, they won't modify faces when enabled in your modlist. <white>Lower in Loadorder wins.</white>
+
+Press <yellow>Next </yellow>to skip this step. 
+
+# Line under it
+
+# End of that line
+
+[Color guide]
+
+# No color
+<white>As the game shows</white>
+
+# Teal
+<teal>Use for its NPCs</teal>
+
+# Red
+<red>Don't use for its NPCs</red>
+
+
+[Search and filters]
+
+# Heading
+Face mods
+
+# Empty search box
+<gray>Search face mods...</gray>
+
+# Tick box: hide enabled mods
+Hide enabled
+
+# Hover text of the hide enabled tick box
+Hide face mods that are enabled in your mod list
+
+# Tick box: hide disabled mods
+Hide disabled
+
+# Hover text of the hide disabled tick box
+Hide face mods that are disabled in your mod list
+
+# Tick box: hide pluginless mods
+Hide pluginless
+
+# Hover text of the hide pluginless tick box
+Hide face mods that only have face files, no plugin
+
+
+[List of mods]
+
+# Number of faces, when it's 1
+<gray>1 face</gray>
+
+# Number of faces
+<gray>{count} faces</gray>
+
+# Tag on a disabled mod
+<gray>disabled</gray>
+
+# Tag on a mod that isn't installed
+<yellow>Not installed</yellow>
+
+# Hover text of the switch on a mod
+Click to switch: as the game shows, use for its NPCs, don't use for its NPCs
+
+
+[Rest of the page]
+
+# Mugshot size slider
+<gray>Size</gray>
+
+# Hover text of the mugshot size slider
+Mugshot size
+
+# Heading of the load order
+Loadorder
+
+# Next button
+Next
+
+
+==================== PICK FACES ====================
+
+[Top of the page]
+
+# Explanation
+Click an NPC to <yellow>Pick </yellow>a face you want. <amber>Picks </amber>win over <teal>Use for its NPCs</teal>.
+
+Press <yellow>Next </yellow>to skip this step.
+
+
+[Search and filters]
+
+# Empty search box
+<gray>Search NPCs by name, editor ID or form ID...</gray>
+
+# Tick box: hide disabled mods' NPCs
+Hide disabled
+
+# Hover text of that tick box
+Hide NPCs that a disabled mod adds
+
+# Hover text of the face source list
+Only show NPCs with a face from this source: a face mod, the game, or an NPC mod (type to search)
+
+# Hover text of the gender list
+Only show NPCs of this gender
+
+# Hover text of the race list
+Only show NPCs of this race (type to search)
+
+# Tick box: NPCs with one face
+Show NPCs with only one face
+
+# Tick box: generic NPCs
+Show generic NPCs
+
+# Hover text of the generic NPCs tick box
+Off: only named characters. On: also bandits, guards and other generic NPCs. An NPC you picked a face for always shows.
+
+# Tick box: only picked NPCs
+Show picks only
+
+# Hover text of the only picked NPCs tick box
+Only list NPCs whose face you picked
+
+# Tick box: hide picked NPCs
+Hide picked
+
+# Hover text of the hide picked NPCs tick box
+Hide NPCs that have an amber or teal face
+
+
+[Choices in the filter lists]
+
+# Face source list: everything
+All NPCs
+
+# Gender list: everything
+All genders
+
+# Gender list: male
+Male
+
+# Gender list: female
+Female
+
+# Race list: everything
+All races
+
+
+[List of NPCs]
+
+# Number of faces, when it's 1
+<gray>1 face</gray>
+
+# Number of faces
+<gray>{count} faces</gray>
+
+# Picked mod that isn't installed
+{mod} (not installed)
+
+# Name of an NPC NAM can't find
+An NPC from {plugin}
+
+
+[Renaming an NPC]
+
+# Rename button
+Rename
+
+# Hover text of the Rename button
+Give this NPC a new name. Its own name stays shown, with the new one in brackets.
+
+# OK button
+OK
+
+# Cancel button
+Cancel
+
+
+[Color guide]
+
+# White
+<gray>Game shows now</gray>
+
+# Amber
+<gray>Picks</gray>
+
+# Teal
+<gray>Use for its NPCs</gray>
+
+
+[Mugshot size]
+
+# Slider
+<gray>Size</gray>
+
+# Hover text of the slider
+Mugshot size
+
+
+[Bars above the faces]
+
+# NPC with a copied face and a pick
+This NPC has a face copied in step 3 (Copy faces). Your pick here is only applied once the copy is removed.
+
+# NPC with a copied face and a teal mod
+This NPC has a face copied in step 3 (Copy faces). The face from your Pick mods switch is only applied once the copy is removed.
+
+# Button on that bar
+Remove copied face
+
+# NPC with a random face
+<yellow>{mod} gives this NPC a random face each time it spawns in game, so a face you pick here won't show on it.</yellow>
+
+
+[Under a face]
+
+# The NPC's original face
+<gray>original</gray>
+
+# Hover text of an original face borrowed from another NPC
+In the game this NPC uses another NPC's face, so that face is shown here.
+
+# Original face that is random
+<gray>original · random face</gray>
+
+# Hover text of a random original face
+In the game this NPC gets one of several faces at random each time it appears, so there's no single face to show.
+
+# Face without a plugin
+<gray>Pluginless</gray>
+
+# Hover text of a face without a plugin
+{mod}: only face files, made for {plugin}'s record (Save uses that record)
+
+# Mod not installed
+Not installed
+
+# Hover text of a FaceFinder face, mod not installed
+{mod} isn't installed. You can still pick it, but install the mod before building.
+
+# Hover text of a picked face, mod not installed anymore
+{mod} isn't installed anymore. Install it again, or pick another face.
+
+# Hover text of your own mugshot, mod not installed
+{mod} isn't installed. This mugshot comes from your mugshots folder, so there's no face to pick.
+
+# Mugshot of a mod without a face for this NPC
+<red>No face for this NPC</red>
+
+# Hover text of a mugshot without a face
+{mod} has no face for this NPC.
+
+
+[In place of a mugshot]
+
+# Still loading
+<gray>Loading...</gray>
+
+# Waiting for FaceFinder
+<gray>Waiting for FaceFinder</gray>
+
+# No mugshot found
+<gray>No mugshot</gray>
+
+# Mugshot file is broken
+<gray>Mugshot couldn't be read</gray>
+
+# Random face
+<gray>Random face in game</gray>
+
+
+[In use tag on a face]
+
+# Used by 1 NPC
+✓ In use
+
+# Used by more NPCs
+✓ In use ×{count}
+
+# Hover text: picked
+Picked for {npc}
+
+# Hover text: copied
+Copied onto {npc}
+
+# Hover text: teal mod
+Used for {npc} (Use this mod for all its NPCs)
+
+
+[Right-click a face]
+
+# Add to favorites
+Add to favorites
+
+# Take off favorites
+Remove from favorites
+
+# Use the mod for all its NPCs
+Use this mod for all its NPCs
+
+# Don't use the mod for all its NPCs
+Don't use this mod for all its NPCs
+
+# Link a mugshot folder
+Link a mugshot folder to this mod...
+
+# Open the mod's page
+Open the mod's page
+
+
+[Bottom of the page]
+
+# Number of picks, when it's 1
+<gray>1 face picked</gray>
+
+# Number of picks
+<gray>{count} faces picked</gray>
+
+# Reset all picks button
+Reset all picks
+
+# Hover text of the Reset all picks button
+Undoes all your picks (asks first). Your toggles in Pick mods stay.
+
+# Reset pick button
+Reset pick
+
+# Hover text of the Reset pick button
+Undoes your pick for the selected NPCs
+
+# Reset names button
+Reset names
+
+# Hover text of the Reset names button
+Lists the NPCs you renamed, to give them their own names back
+
+# Next button
+Next
+
+
+[Rendering mugshots]
+
+# Waiting
+<gray>Rendering waits for FaceFinder's list</gray>
+
+# Working, with count
+<gray>Rendering missing mugshots: {number} / {count}</gray>
+
+# Finished
+<gray>Rendered {count} missing mugshots</gray>
+
+
+[Pop-ups]
+
+# After clicking Reset all picks
+Are you sure? This undoes all your picks ({count} NPCs). Your toggles in Pick mods stay.
+
+# Title of the window to pick a mugshot folder
+Mugshot folder for {mod}
+
+
+==================== COPY FACES ====================
+
+[Top of the page]
+
+# Explanation
+Copy any NPC faces to your chosen NPCs. NPC 1 gets the face, NPC 2 gets copied.
+
+Press <yellow>Next </yellow>to skip this step.
+
+
+[NPC 1]
+
+# Heading
+NPC 1 (Gets the face)
+
+# Empty search box
+<gray>Search NPCs by name, editor ID or form ID...</gray>
+
+# Tick box: hide disabled mods' NPCs
+Hide disabled
+
+# Hover text of that tick box
+Hide NPCs that a disabled mod adds
+
+# Hover text of the face source list
+Only show NPCs with a face from this source: a face mod, the game, or an NPC mod (type to search)
+
+# Hover text of the gender list
+Only show NPCs of this gender
+
+# Hover text of the race list
+Only show NPCs of this race (type to search)
+
+# Tick box: NPCs with one face
+Show NPCs with only one face
+
+# Tick box: generic NPCs
+Show generic NPCs
+
+# Hover text of the generic NPCs tick box
+Off: only named characters. On: also bandits, guards and other generic NPCs. An NPC with a pick or copied face always shows.
+
+# Tick box: only picked NPCs
+Show picks only
+
+# Hover text of the only picked NPCs tick box
+Only list NPCs whose face you picked
+
+# Tick box: hide picked NPCs
+Hide picked
+
+# Hover text of the hide picked NPCs tick box
+Hide NPCs that have an amber or teal face
+
+
+[NPC 2]
+
+# Heading
+NPC 2 (Face to copy)
+
+# Empty search box
+<gray>Search NPCs by name, editor ID or form ID...</gray>
+
+# Tick box: hide disabled mods' NPCs
+Hide disabled
+
+# Hover text of that tick box
+Hide NPCs that a disabled mod adds
+
+# Hover text of the face source list
+Only show NPCs with a face from this source: a face mod, the game, or an NPC mod (type to search)
+
+# Hover text of the gender list
+Only show NPCs of this gender
+
+# Hover text of the race list
+Only show NPCs of this race (type to search)
+
+# Tick box: NPCs with one face
+Show NPCs with only one face
+
+# Tick box: generic NPCs
+Show generic NPCs
+
+# Hover text of the generic NPCs tick box
+Off: only named characters. On: also bandits, guards and other generic NPCs. An NPC with a pick or copied face always shows.
+
+# Tick box: only picked NPCs
+Show picks only
+
+# Hover text of the only picked NPCs tick box
+Only list NPCs whose face you picked
+
+# Tick box: hide picked NPCs
+Hide picked
+
+# Hover text of the hide picked NPCs tick box
+Hide NPCs that have an amber or teal face
+
+
+[Mugshot size]
+
+# Slider
+<gray>Size</gray>
+
+# Hover text of the slider
+Mugshot size
+
+
+[Right-click a face]
+
+# Link a mugshot folder
+Link a mugshot folder to this mod...
+
+# Open the mod's page
+Open the mod's page
+
+
+[Bottom of the page]
+
+# Number of copies, when it's 1
+<gray>1 face copied</gray>
+
+# Number of copies
+<gray>{count} faces copied</gray>
+
+# Reset all picks button
+Reset all picks
+
+# Hover text of the Reset all picks button
+Takes off every copied face (asks first). Picks in step 2 and names stay.
+
+# Reset pick button
+Reset pick
+
+# Hover text of the Reset pick button
+Takes the copied face off the selected NPC 1
+
+# Reset names button
+Reset names
+
+# Hover text of the Reset names button
+Lists the NPCs you renamed, to give them their own names back
+
+# Next button
+Next
+
+
+[Pop-ups]
+
+# After clicking Reset all picks
+Are you sure? This takes off every copied face ({count} NPCs). Your picks in step 2 and your names stay.
+
+
+==================== SUMMARY ====================
+
+[Your faces]
+
+# Heading
+Summary
+
+# Picked faces, with count
+Picked faces ({count})
+
+# Mods you use
+Use mod
+
+# Mods you don't use
+Don't use mod
+
+# Copied faces, with count
+Copied faces ({count})
+
+# Number of NPCs, when it's 1
+1 NPC
+
+# Number of NPCs
+{count} NPCs
+
+
+[Mods to install]
+
+# Heading
+<yellow>Install these first</yellow>
+
+# Hover text of the heading
+Install them: this list updates by itself.
+
+# Note on a mod set to teal
+<gray>Use for its NPCs</gray>
+
+# Note on a mod set to red
+<gray>Don't use for its NPCs</gray>
+
+# Button to the mod's page
+Open page
+
+# Mod without a link
+<yellow>Link not found: reinstall it or pick another.</yellow>
+
+# Button: you installed it
+I've installed it
+
+# Hover text of that button
+You copied this mod into Data: these NPCs use the face that's in Data now
+
+
+[Bottom of the page]
+
+# Back button
+Back
+
+# Add-ons button
+Add-ons
+
+# Hover text of the Add-ons button
+Change which mods are used as add-ons for your faces
+
+# Save button
+Save
+
+# Line: not saved yet
+<yellow>You have unsaved changes.</yellow>
+
+# Line: saved
+<amber>Saved.</amber>
+
+# Line: mods missing
+<yellow>Install the mods listed above first.</yellow>
+
+
+[While saving]
+
+# Updating
+<gray>Updating...</gray>
+
+# Looking for add-ons
+<gray>Looking for add-ons...</gray>
+
+# Start
+<gray>Saving...</gray>
+
+# Reading plugins
+<gray>Reading...</gray>
+
+# Saving NPCs, with count
+<gray>Saving NPC {number} of {count}...</gray>
+
+# Writing the list
+<gray>Writing the picks list...</gray>
+
+# Finished
+<gray>Done.</gray>
+
+
+[Pop-ups]
+
+# Saving failed
+Saving failed:
+
+{error}
+
+
+==================== SETTINGS ====================
+
+[Top of the page]
+
+# Heading
+Settings
+
+
+[Setup]
+
+# Heading
+Setup
+
+# Hover text of the heading
+Changes here load everything again by themselves
+
+# Mod manager list
+Mod manager
+
+# Mod manager list: MO2
+Mod Organizer 2
+
+# Mod manager list: Vortex
+Vortex
+
+# Mod manager list: none
+No manager
+
+# MO2 instance box
+MO2 instance
+
+# MO2 instance box when empty
+<gray>ModOrganizer.ini</gray>
+
+# Button next to the MO2 instance box
+Browse...
+
+# MO2 profile list
+MO2 profile
+
+# Skyrim folder box
+Skyrim game folder
+
+# Hover text of the Skyrim folder box
+Only needed when NAM can't find Skyrim by itself. With Mod Organizer, its own game folder comes first.
+
+# Skyrim folder box when empty
+<gray>The folder with SkyrimSE.exe (empty: NAM finds it)</gray>
+
+# Button next to the Skyrim folder box
+Browse...
+
+
+[Line with your setup]
+
+# Still looking
+<gray>Looking for your game...</gray>
+
+# With MO2
+<gray>Mod Organizer 2 · profile "{profile}" · {mods} mods</gray>
+
+# With MO2, last part: opened from MO2
+<gray>Launched from Mod Organizer 2</gray>
+
+# With MO2, last part: remembered
+<gray>Saved Mod Organizer 2 instance</gray>
+
+# With MO2, last part: from a shortcut
+<gray>Command-line argument</gray>
+
+# With Vortex
+<gray>Vortex · active profile · {mods} mods ({enabled} enabled)</gray>
+
+# Without a mod manager
+<gray>No mod manager · Skyrim at {folder}</gray>
+
+
+[Problems with your setup]
+
+# MO2 not found
+<gray>Open this program from Mod Organizer 2, or set your MO2 instance below.</gray>
+
+# MO2 doesn't know the Skyrim folder
+<gray>Could not find the Skyrim Special Edition folder from Mod Organizer 2.</gray>
+
+# MO2 without profiles
+<gray>This Mod Organizer 2 instance has no profiles.</gray>
+
+# MO2 profile missing
+<gray>MO2 profile folder not found: {folder}</gray>
+
+# Skyrim not found
+<gray>Couldn't find Skyrim Special Edition. Set your Skyrim game folder below.</gray>
+
+# Vortex: nothing deployed
+<gray>Vortex hasn't deployed any mods to this Skyrim game folder yet.</gray>
+
+# Vortex: what to do
+<yellow>Deploy your mods in Vortex once, then NAM finds them.</yellow>
+
+# Vortex: both in one line
+<gray>Vortex hasn't deployed any mods to this Skyrim game folder yet. Deploy your mods in Vortex once, then NAM finds them.</gray>
+
+# Anything else
+<gray>Couldn't read your setup: {error}</gray>
+
+
+[Location of saved files]
+
+# Heading
+Location of saved files
+
+# Explanation
+<gray>Your settings, picks, mugshot cache and NAM.log.</gray>
+
+# Open button
+Open
+
+# Change button
+Change...
+
+# Pop-up: move them back
+Move NAM's saved files ({size}) back to {folder}? NAM starts again when it's done.
+
+# Title of the window to pick a folder
+Pick an empty folder for NAM's saved files
+
+# Pop-up: move them
+Move NAM's saved files ({size}) to {folder}? NAM starts again when it's done.
+
+# While moving
+Moving your files...
+
+# While moving, with percent
+Moving your files... {percent}%
+
+# While starting fresh
+Starting fresh...
+
+# Problem: folder inside the old one
+Pick a folder that isn't inside the current one (or around it). Nothing was moved.
+
+# Problem: folder not empty
+That folder isn't empty. Pick an empty folder, or make a new one. Nothing was moved.
+
+# Problem: no space
+Not enough free space on {drive}. NAM needs {needed} and {drive} has {free} free. Nothing was moved.
+
+# Problem: anything else
+NAM couldn't move your files: {error} Nothing was lost: NAM is still using the old folder, and what was copied was deleted again.
+
+
+[Mugshots]
+
+# Heading
+Mugshots
+
+# Explanation
+<gray>Mugshots are loaded in this order: 1. Mugshots 2. FaceFinder 3. Renderer (fallback).</gray>
+
+
+[1 Your mugshots]
+
+# Heading
+1  Your mugshots
+
+# Hover text of the folder
+Layout: Mod name\Plugin.esp\FormID.png
+
+# Explanation
+<gray>Put mugshots you already have in this folder, named after the mod.</gray>
+
+# Default folder button
+Use default folder
+
+# Open button
+Open
+
+# Change button
+Change...
+
+# Folder missing
+<yellow>Folder not found, using the default.</yellow>
+
+# Title of the window to pick a folder
+Pick an empty folder for your mugshots
+
+# Pop-up: move them
+Move your mugshots ({size}) to {folder}?
+
+# While moving
+Moving your mugshots...
+
+
+[2 FaceFinder]
+
+# Heading
+2  FaceFinder
+
+# Tick box: use FaceFinder
+Use FaceFinder <gray>(Recommended)</gray>
+
+# Hover text of the use FaceFinder tick box
+Mugshots from npcfacefinder.com, and faces from mods you don't have installed. You can pick them, but install the mod before building.
+
+# Update button
+Update FaceFinder
+
+# Hover text of the update button
+Downloads FaceFinder's list of faces again (new mods and faces). Saved mugshots of faces FaceFinder changed are replaced the next time they're shown. Runs in the background.
+
+# Tick box: download all
+Download all FaceFinder mugshots <gray>(Recommended)</gray>
+
+# Hover text of the download all tick box
+About 40,000 mugshots, around 3.4 GB, downloaded once in the background. Switching it off keeps what's saved.
+
+# Explanation under the download all tick box
+<gray>Off: a mugshot is downloaded and saved the first time you open its NPC. 
+On: all of them are downloaded now, so even the first click is instant.</gray>
+
+# Remove button
+Remove downloaded mugshots
+
+# Hover text of the remove button
+Deletes the FaceFinder mugshots saved on this PC (asks first). Your own and rendered mugshots stay.
+
+# Tick box: hide mods not installed
+Hide mods not installed
+
+# Hover text of the hide mods tick box
+Hides FaceFinder faces from mods you don't have installed. A face you already picked stays until you pick another one.
+
+# Pop-up: nothing to remove
+No FaceFinder mugshots are saved on this PC.
+
+# Pop-up: remove them
+Delete the {count} FaceFinder mugshots saved on this PC ({size} MB)?
+
+They're downloaded again when you open an NPC. Your mugshots folder and rendered mugshots aren't touched.
+
+# Pop-up: remove them, with download all on
+Delete the {count} FaceFinder mugshots saved on this PC ({size} MB)?
+
+They're downloaded again when you open an NPC, and "Download all FaceFinder mugshots" is switched off. Your mugshots folder and rendered mugshots aren't touched.
+
+
+[2 FaceFinder, status lines]
+
+# Getting the list
+<gray>FaceFinder: getting the list of faces...</gray>
+
+# Getting the list, with count
+<gray>FaceFinder: getting the list of faces ({number} / {count} mods)...</gray>
+
+# List ready
+<gray>FaceFinder: {faces} faces from {mods} mods (downloaded {date})</gray>
+
+# List failed
+<gray>FaceFinder: couldn't get the list of faces. {error}</gray>
+
+# List failed: no answer
+<gray>FaceFinder didn't answer. Check your internet connection and try again.</gray>
+
+# Mugshots: checking
+<gray>FaceFinder mugshots: checking {count}...</gray>
+
+# Mugshots: downloading
+<gray>FaceFinder mugshots: {number} / {count}</gray>
+
+# Mugshots: stopped
+<gray>FaceFinder mugshots: stopped at {number} / {count}. What's saved stays.</gray>
+
+# Mugshots: finished
+<gray>FaceFinder mugshots: all {count} saved</gray>
+
+# Mugshots: failed ones, added at the end
+<gray>({count} couldn't be downloaded)</gray>
+
+
+[3 Render missing]
+
+# Heading
+3  Render missing
+
+# Hover text of the renderer list
+Internal renderer needs a graphics card
+
+# Renderer list: off
+Off
+
+# Renderer list: internal
+Internal renderer <gray>(Recommended)</gray>
+
+# Renderer list: Portrait Creator
+Portrait Creator
+
+# Regenerate button
+Regenerate renders
+
+# Hover text of the regenerate button
+Deletes the mugshots the selected renderer made and renders them again, failed ones included. Your own and FaceFinder mugshots stay.
+
+# Tick box: render all
+Render all NPCs
+
+# Hover text of the render all tick box
+Off: only the NPC you open is rendered. On: every missing mugshot is rendered in the background.
+
+# Explanation
+<gray>Render missing mugshots not covered by Mugshots folder/FaceFinder. Internal renderer is recommended, but requires a GPU.</gray>
+
+# Pop-up: nothing to regenerate
+{renderer} hasn't made any mugshots yet.
+
+# Pop-up: regenerate them
+Delete the {count} mugshots {renderer} made and make them again?
+
+Mugshots from your mugshots folder and FaceFinder aren't touched.
+
+# Pop-up: could not delete them
+Couldn't delete all the mugshots: {error}
+
+
+[Faces]
+
+# Heading
+Faces
+
+# Tick box: exclude height
+Exclude height
+
+# Explanation of exclude height
+<gray>NPCs you picked a face for keep the height they have in your game instead of the height their face mod gives them.</gray>
+
+# Use own skin, title of the list
+Use own skin
+
+# Explanation of use own skin
+<gray>NPCs get the same face and body skin as your character instead of the one their mod comes with. Face mods your skin doesn't fit (e.g. COtR NPCs), aren't listed.</gray>
+
+# List when empty
+<gray>No face mods to choose yet: pick faces first.</gray>
+
+# Explanation under the list
+
+# Number of NPCs, when it's 1
+<gray>1 NPC</gray>
+
+# Number of NPCs
+<gray>{count} NPCs</gray>
+
+
+[Windows to pick a file or folder]
+
+# Title: MO2 instance
+Pick ModOrganizer.ini
+
+# Title: Skyrim folder
+Pick your Skyrim Special Edition folder (the one with SkyrimSE.exe)
+
+
+==================== SMALL WINDOWS ====================
+
+[Add-ons, when Save asks]
+
+# Window title
+Add-ons
+
+# Heading
+Use these mods with your faces?
+
+# Explanation
+<gray>These mods change faces you picked, NAM can't tell if they're add-ons for them. Tick the ones you know are your face mod's add-ons.</gray>
+
+# Before a face mod's name
+<gray>Faces from</gray>
+
+# Hover text of the probably not add-ons line
+Their plugin has another face mod's look for this NPC.
+
+# Mods that are probably not add-ons
+<gray>Probably not add-ons ({count})</gray>
+
+# Tag on a mod that is probably not an add-on
+Its plugin has another face mod's look for this NPC.
+
+# Cancel button
+Cancel
+
+# Save button
+Save
+
+
+[Add-ons, opened from Summary]
+
+# Heading
+Your add-ons
+
+# Explanation
+<gray>Mods NAM asked you about. Ticked ones are used with your faces. Save again to apply changes.</gray>
+
+# Done button
+Done
+
+
+[Copy a favorite face]
+
+# Window title
+Copy face
+
+# Question
+Copy this face to {npc}?
+
+# Line under the face's name
+<gray>from {mod}</gray>
+
+# Yes button
+Yes
+
+# No button
+No
+
+
+[Pick your mod manager]
+
+# Window title
+Select Mod Manager
+
+# Question
+Which mod manager do you use for Skyrim?
+
+# Choice: MO2
+Mod Organizer 2
+
+# Choice: Vortex
+Vortex
+
+# Choice: none
+No manager
+
+# Line under the choices
+<gray>You can change this later in Settings.</gray>
+
+# OK button
+OK
+
+
+[Renamed NPCs]
+
+# Window title
+Renamed NPCs
+
+# Line when there are none
+<gray>No NPCs are renamed.</gray>
+
+# Hover text of the X on an NPC
+Give this NPC its own name back
+
+
+[Editing texts, only in your copy]
+
+# Takes the color off
+No color
+
+# Opens the list of all texts
+All texts
+
+# Title of that list
+All texts
+
+# Empty search box
+<gray>Search any text...</gray>
+
+# Before the parts NAM fills in
+<gray>Put in:</gray>
+
+
+==================== OTHER POP-UPS ====================
+
+[Problems]
+
+# A mod's BSA is damaged
+Couldn't read {archive} (damaged archive). Faces inside it are skipped.
+
+# NAM ran into an error
+Something went wrong:
+
+{error}
+
+Details were saved to {log} in NAM's saved-files folder (Settings, Location of saved files).
+
+# Browser didn't open, link copied
+Couldn't open your browser. The link was copied, paste it into your browser: {link}
+
+# Browser didn't open
+Couldn't open your browser. Paste this link into your browser: {link}
+
+
+[Copying a face]
+
+# NPC with a random face
+In the game this NPC gets a random face each time it appears, so there's no single face to copy.

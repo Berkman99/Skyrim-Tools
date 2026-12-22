@@ -62,10 +62,9 @@ public static class ArchiveHelper
                 var reader = Archive.CreateReader(GameRelease.SkyrimSE, p);
                 return new ArchiveContents(reader.Files.Select(f => new ArchiveEntry(f.Path, f.AsStream)).ToList());
             }
-            catch { }
+            catch (Exception failure) { Core.Logging.NamLog.Failed(failure); }
             try { return new ArchiveContents(BsaReader.Read(p)); }
-            catch
-            {
+            catch (Exception failure) { Core.Logging.NamLog.Failed(failure);
                 Broken.TryAdd(p, 0);
                 return null;
             }
@@ -79,6 +78,13 @@ public static class ArchiveHelper
         Open(archivePath)?.Files.Select(f => f.Path).Where(p => p.Contains(@"\facegendata\", StringComparison.OrdinalIgnoreCase)) ?? [];
 
     public static ArchiveEntry? Find(string archivePath, string relativePath) => Open(archivePath)?.Find(relativePath);
+
+    /// <summary>Reads the archive again next time it's asked for (it changed).</summary>
+    public static void Forget(string archivePath)
+    {
+        Readers.TryRemove(archivePath, out _);
+        Broken.TryRemove(archivePath, out _);
+    }
 
     public static void ClearCache()
     {

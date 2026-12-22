@@ -36,8 +36,7 @@ public static partial class Vortex
                         files[r.Replace('/', '\\')] = s;
             return new Deployment(staging, files);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException or InvalidOperationException)
-        {
+        catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException or InvalidOperationException) { Core.Logging.NamLog.Failed(ex);
             return null;
         }
     }
@@ -79,7 +78,7 @@ public static partial class Vortex
                 if (last != null && Directory.Exists(last)) return last;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { Core.Logging.NamLog.Failed(ex); }
         return null;
     }
 

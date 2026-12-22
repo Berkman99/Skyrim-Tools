@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using NpcAppearanceManager.Core.Settings;
+using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.App;
 
@@ -29,8 +30,7 @@ public static class UrlOpener
                 Process.Start(start());
                 return;
             }
-            catch (Exception ex)
-            {
+            catch (Exception ex) { Core.Logging.NamLog.Failed(ex);
                 errors.Add(ex.Message);
             }
         }
@@ -42,12 +42,12 @@ public static class UrlOpener
             Clipboard.SetText(link);
             copied = true;
         }
-        catch { }
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure); }
         var message = copied
-            ? $"Couldn't open your browser. The link was copied, paste it into your browser: {link}"
-            : $"Couldn't open your browser. Paste this link into your browser: {link}";
+            ? NamText.Get("Pop-ups / Browser not opened, link copied", ("link", link))
+            : NamText.Get("Pop-ups / Browser not opened", ("link", link));
         if (report != null) report(message);
-        else MessageBox.Show(Application.Current.MainWindow!, message, AppSettings.AppName);
+        else Views.Message.Show(Application.Current.MainWindow!, message, AppSettings.AppName);
     }
 
     private static void Log(string link, List<string> errors) =>

@@ -1,4 +1,4 @@
-using NpcAppearanceManager.Core.Environment;
+﻿using NpcAppearanceManager.Core.Environment;
 
 namespace NpcAppearanceManager.Core.Scanning;
 
@@ -64,6 +64,36 @@ public sealed class LookRanking
     /// <summary>The look the game would show for an NPC without <paramref name="modName"/> (null: its original).</summary>
     public NpcLook? WinnerWithout(NpcEntry entry, string modName) =>
         Winner(entry.Looks.Where(l => l.ModName != modName && l.Source.Mod.IsEnabled));
+
+    /// <summary>
+    /// The face the game shows among <paramref name="looks"/> (of mods that are on), and why, for NAM.log: its rank, and the faces it beat or tied
+    /// with (a tie: the game's pick between them isn't known for sure, NAM takes the first in MO2's order).
+    /// </summary>
+    public (NpcLook? Winner, string Why) Explain(IEnumerable<NpcLook> looks)
+    {
+        var all = looks.Where(l => l.Faces.HasNif).ToList();
+        var faces = all.Where(l => l.Source.Mod.IsEnabled).ToList();
+        var off = all.Count - faces.Count > 0 ? $" ({all.Count - faces.Count} faces from mods that are off don't count)" : "";
+        var winner = faces.MaxBy(Rank);
+        if (winner == null) return (null, "no mod that's on has a face for it: the game shows its original" + off);
+        var tied = faces.Where(l => l != winner && Rank(l) == Rank(winner)).ToList();
+        return (winner, $"the game shows it: {Why(winner)}" + (tied.Count > 0
+            ? $"; TIED with {string.Join(", ", tied.Select(l => l.ModName))} (NAM takes the first)"
+            : faces.Count > 1 ? $"; beats {string.Join(", ", faces.Where(l => l != winner).Select(l => $"{l.ModName} ({Why(l)})"))}" : "") + off);
+    }
+
+    /// <summary>Why a face ranks where it does, by the game's rules.</summary>
+    public string Why(NpcLook look) => (look.Source.Mod.IsEnabled ? "" : "mod is off, so it doesn't count; ") + Rule(look);
+
+    private string Rule(NpcLook look)
+    {
+        if (look.Faces.NifLoosePath != null) return $"loose face file, MO2 priority {look.Source.Mod.Priority}";
+        var archive = Path.GetFileName(look.Faces.NifArchive!);
+        var owner = look.Source.Plugins.Select(p => p.FileName).FirstOrDefault(p => ArchiveHelper.IsOwnedBy(archive, p));
+        return owner == null ? $"face in {archive}, which none of its plugins loads (ranks last)"
+            : _loadOrderIndex.TryGetValue(owner, out var index) ? $"face in {archive}, loaded by {owner} at load order #{index}"
+            : $"face in {archive}, whose plugin {owner} isn't in the load order (the game doesn't load it)";
+    }
 
     private (int, int) Rank(NpcLook look)
     {

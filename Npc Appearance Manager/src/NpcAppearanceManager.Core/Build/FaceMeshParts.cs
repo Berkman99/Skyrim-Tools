@@ -1,4 +1,4 @@
-using Mutagen.Bethesda.Plugins;
+﻿using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Cache;
 using Mutagen.Bethesda.Skyrim;
 using nifly;
@@ -24,8 +24,7 @@ public static class FaceMeshParts
             var names = nif.GetShapes().Select(s => s.name.get()).Where(n => !string.IsNullOrEmpty(n));
             return new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
         }
-        catch
-        {
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure);
             return null;
         }
     }
@@ -49,14 +48,41 @@ public static class FaceMeshParts
                 return System.Drawing.Color.FromArgb(Byte(tint.x), Byte(tint.y), Byte(tint.z));
             }
         }
-        catch
-        {
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure);
             // An unusual mesh: no colour from it.
         }
         return null;
     }
 
     private const uint HairTintShader = 6;
+
+    /// <summary>
+    /// The hair colour each hair-tinted shape of a face mesh is drawn with (shape name -> colour): the game paints the
+    /// colour stored in the mesh, shape by shape. Null when the mesh can't be read.
+    /// </summary>
+    public static Dictionary<string, System.Drawing.Color>? ShapeHairTints(string nifPath)
+    {
+        try
+        {
+            using var nif = new NifFile();
+            if (nif.Load(nifPath) != 0) return null;
+            var tints = new Dictionary<string, System.Drawing.Color>(StringComparer.OrdinalIgnoreCase);
+            var header = nif.GetHeader();
+            foreach (var shape in nif.GetShapes())
+            {
+                var name = shape.name.get();
+                using var reference = shape.ShaderPropertyRef();
+                if (string.IsNullOrEmpty(name) || header.GetBlockById(reference.index) is not BSLightingShaderProperty shader || shader.bslspShaderType != HairTintShader) continue;
+                using var tint = shader.hairTintColor;
+                static int Byte(float value) => (int)Math.Round(Math.Clamp(value, 0f, 1f) * 255);
+                tints[name] = System.Drawing.Color.FromArgb(Byte(tint.x), Byte(tint.y), Byte(tint.z));
+            }
+            return tints;
+        }
+        catch (Exception failure) { Core.Logging.NamLog.Failed(failure);
+            return null;
+        }
+    }
 
     /// <summary>How well a record fits a face mesh: its head parts that are shapes, minus those that aren't.</summary>
     public static int Score(INpcGetter npc, IReadOnlySet<string> shapes, ILinkCache linkCache) =>

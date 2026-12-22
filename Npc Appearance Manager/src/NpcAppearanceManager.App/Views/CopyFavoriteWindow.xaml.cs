@@ -1,5 +1,6 @@
 using System.Windows;
 using NpcAppearanceManager.App.ViewModels;
+using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.App.Views;
 
@@ -9,10 +10,10 @@ public partial class CopyFavoriteWindow : Window
     public CopyFavoriteWindow(FavoriteViewModel favorite, NpcRowViewModel target)
     {
         InitializeComponent();
-        Question.Text = $"Copy this face to {target.DisplayName}?";
+        LiveText.Set(this, "Question", () => Question.Text = NamText.Get("Favorite copy window / Question", ("npc", target.DisplayName)));
         Face.Source = favorite.Tile.Image;
         FaceName.Text = favorite.Name;
-        FaceSource.Text = "from " + favorite.Source;
+        LiveText.Set(this, "From", () => FaceSource.Text = NamText.Get("Favorite copy window / From", ("mod", favorite.Source)));
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
     }
 

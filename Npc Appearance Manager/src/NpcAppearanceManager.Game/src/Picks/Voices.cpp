@@ -1,6 +1,8 @@
-#include "PCH.h"
+﻿#include "PCH.h"
 
 #include "Picks/Voices.h"
+#include "Log/Record.h"
+#include "Log/Hooks.h"
 
 #include "Log/Trail.h"
 
@@ -168,6 +170,7 @@ namespace NAM::Voices
             if (it == g_speaksAs.end() || !a_voice || !a_path) {
                 return true;
             }
+            const Record::Scope    working(npc);
             const auto             info = a_info ? a_info->GetFormID() : 0;
             const std::string_view to = it->second->GetFormEditorID();
             const auto             moved = InVoice(a_path, a_voice->GetFormEditorID(), to);
@@ -191,10 +194,15 @@ namespace NAM::Voices
     {
         REL::Relocation<std::uintptr_t> populate{ RELOCATION_ID(34429, 35249) };
         auto&                           trampoline = SKSE::GetTrampoline();
+        static const void* construct = nullptr;
+        Hooks::Watch("the game's line sound path", Hooks::Kind::kCall, reinterpret_cast<const void*>(populate.address() + 0xDE), &construct);
         g_construct = trampoline.write_call<5>(populate.address() + 0xDE, HookConstruct);
+        construct = reinterpret_cast<const void*>(g_construct.address());
 
         g_populate = reinterpret_cast<Populate>(populate.address());
         g_getByFile = reinterpret_cast<GetByFile>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(66402, 67664) }.address());
+        Hooks::Watch("the game's dialogue line setup", Hooks::Kind::kFunctionStart, reinterpret_cast<const void*>(g_populate), reinterpret_cast<const void* const*>(&g_populate));
+        Hooks::Watch("the game's sound file lookup", Hooks::Kind::kFunctionStart, reinterpret_cast<const void*>(g_getByFile), reinterpret_cast<const void* const*>(&g_getByFile));
         DetourTransactionBegin();
         DetourUpdateThread(GetCurrentThread());
         DetourAttach(reinterpret_cast<PVOID*>(&g_populate), reinterpret_cast<PVOID>(&HookPopulate));

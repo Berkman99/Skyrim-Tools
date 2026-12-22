@@ -1,5 +1,5 @@
 <UserControl x:Class="NpcAppearanceManager.App.Views.BuildView"
-             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:t="clr-namespace:NpcAppearanceManager.App.Views"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <UserControl.Resources>
         <!-- One face: its picture in a rounded frame, with its name and mod under it (like Pick faces' cards) -->
@@ -11,7 +11,7 @@
                             <ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill" />
                         </Border.Background>
                     </Border>
-                    <TextBlock Text="{Binding PictureStatus}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" TextAlignment="Center"
+                    <t:Words Text="{Binding PictureStatus}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" TextAlignment="Center"
                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8"
                                Visibility="{Binding PictureStatus, Converter={StaticResource NullToCollapsed}}" />
                 </Grid>
@@ -30,18 +30,22 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel>
                         <ContentControl Content="{Binding Before}" ContentTemplate="{StaticResource Face}" />
-                        <TextBlock Text="{Binding BeforeName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="2,8,2,0"
+                        <t:Words Text="{Binding BeforeName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="2,8,2,0"
                                    ToolTip="{Binding BeforeName}" />
                     </StackPanel>
                     <Path Grid.Column="1" Data="M 0,8 L 18,8 M 11,1 L 18,8 L 11,15" Stroke="{StaticResource AccentBrush}" StrokeThickness="2"
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                           HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,68,0,0" />
                     <StackPanel Grid.Column="2">
-                        <ContentControl Content="{Binding After}" ContentTemplate="{StaticResource Face}" />
+                        <Grid>
+                            <ContentControl Content="{Binding After}" ContentTemplate="{StaticResource Face}" />
+                            <!-- The new face is used by other NPCs too: how many, and who when hovered -->
+                            <ContentControl Style="{StaticResource InUseBadge}" />
+                        </Grid>
                         <!-- The new name in amber, or the NPC's own name (not renamed) -->
-                        <TextBlock FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                        <t:Words FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                                    Margin="2,8,2,0" Text="{Binding ShownName}" ToolTip="{Binding ShownName}">
-                            <TextBlock.Style>
+                            <t:Words.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsRenamed}" Value="True">
@@ -49,9 +53,9 @@
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <TextBlock Text="{Binding AfterMod}" Style="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                            </t:Words.Style>
+                        </t:Words>
+                        <t:Words Text="{Binding AfterMod}" Style="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                    Margin="2,2,2,0" ToolTip="{Binding AfterMod}" />
                     </StackPanel>
                 </Grid>
@@ -74,7 +78,7 @@
                     <ControlTemplate TargetType="ToggleButton">
                         <StackPanel Orientation="Horizontal" Background="Transparent">
                             <TextBlock x:Name="Arrow" Text="▸" Width="16" Foreground="{TemplateBinding Foreground}" />
-                            <TextBlock Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" />
+                            <t:Words Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" />
                         </StackPanel>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
@@ -104,7 +108,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Text="Summary" Style="{StaticResource Title}" />
+        <t:Words Text="{t:T 'Summary / Summary'}" Style="{StaticResource Title}" />
 
         <!-- Step 1's changes on the left, step 2's on the right -->
         <Grid Grid.Row="1" Margin="0,12,0,0">
@@ -114,19 +118,19 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Text="{Binding PickedTitle}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
+                <t:Words DockPanel.Dock="Top" Text="{Binding PickedTitle}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
                         <!-- Your own picks first -->
                         <ItemsControl ItemsSource="{Binding Picked}" ItemTemplate="{StaticResource Entry}" ItemsPanel="{StaticResource Wrap}" />
                         <!-- Then NPCs changed by Pick mods' toggles, folded: "Use mod" (teal) and "Don't use mod" (red), one line per mod inside -->
                         <StackPanel Visibility="{Binding HasUseGroups, Converter={StaticResource BoolToVisibility}}">
-                            <ToggleButton Style="{StaticResource Fold}" IsChecked="{Binding IsUseOpen}" Content="Use mod" Foreground="{StaticResource TealBrush}" />
+                            <ToggleButton Style="{StaticResource Fold}" IsChecked="{Binding IsUseOpen}" Content="{t:T 'Summary / Use mod'}" Foreground="{StaticResource TealBrush}" />
                             <ItemsControl ItemsSource="{Binding UseGroups}" ItemTemplate="{StaticResource Group}" Foreground="{StaticResource TealBrush}" Margin="16,0,0,0"
                                           Visibility="{Binding IsUseOpen, Converter={StaticResource BoolToVisibility}}" />
                         </StackPanel>
                         <StackPanel Visibility="{Binding HasDontUseGroups, Converter={StaticResource BoolToVisibility}}">
-                            <ToggleButton Style="{StaticResource Fold}" IsChecked="{Binding IsDontUseOpen}" Content="Don't use mod" Foreground="{StaticResource RedToggleBrush}" />
+                            <ToggleButton Style="{StaticResource Fold}" IsChecked="{Binding IsDontUseOpen}" Content="{t:T 'Summary / Don t use mod'}" Foreground="{StaticResource RedToggleBrush}" />
                             <ItemsControl ItemsSource="{Binding DontUseGroups}" ItemTemplate="{StaticResource Group}" Foreground="{StaticResource RedToggleBrush}" Margin="16,0,0,0"
                                           Visibility="{Binding IsDontUseOpen, Converter={StaticResource BoolToVisibility}}" />
                         </StackPanel>
@@ -134,7 +138,7 @@
                 </ScrollViewer>
             </DockPanel>
             <DockPanel Grid.Column="2">
-                <TextBlock DockPanel.Dock="Top" Text="{Binding CopiedTitle}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
+                <t:Words DockPanel.Dock="Top" Text="{Binding CopiedTitle}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <ItemsControl ItemsSource="{Binding Copied}" ItemTemplate="{StaticResource Entry}" ItemsPanel="{StaticResource Wrap}" />
                 </ScrollViewer>
@@ -144,25 +148,25 @@
         <StackPanel Grid.Row="2" Margin="0,12,0,0">
             <!-- Picked faces from mods that aren't installed: Save waits for them -->
             <StackPanel Margin="0,0,0,12" Visibility="{Binding ToInstall.Count, Converter={StaticResource NullToCollapsed}}">
-                <TextBlock Text="Install these first" FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}"
-                           ToolTip="You picked faces from these mods, but they aren't installed. Install them, then open this tool again. Your picks stay." />
+                <t:Words Text="{t:T 'Summary / Install these first'}" FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}"
+                           ToolTip="{t:T 'Summary / Install them: this list updates by… (tooltip)'}" />
                 <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
                     <ItemsControl ItemsSource="{Binding ToInstall}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Margin="0,2,0,6">
                                     <DockPanel>
-                                        <Button DockPanel.Dock="Right" Content="I've installed it" Command="{Binding MarkInstalledCommand}" Margin="8,0,0,0" Padding="8,2"
-                                                ToolTip="You copied this mod into Data: these NPCs use the face that's in Data now"
+                                        <Button DockPanel.Dock="Right" Content="{t:T 'Summary / I ve installed it'}" Command="{Binding MarkInstalledCommand}" Margin="8,0,0,0" Padding="8,2"
+                                                ToolTip="{t:T 'Summary / You copied this mod into Data:… (tooltip)'}"
                                                 Visibility="{Binding CanMarkInstalled, Converter={StaticResource BoolToVisibility}}" />
-                                        <Button DockPanel.Dock="Right" Content="Open page" Command="{Binding OpenCommand}" Margin="12,0,0,0" Padding="8,2"
+                                        <Button DockPanel.Dock="Right" Content="{t:T 'Summary / Open page'}" Command="{Binding OpenCommand}" Margin="12,0,0,0" Padding="8,2"
                                                 Visibility="{Binding HasUrl, Converter={StaticResource BoolToVisibility}}" />
-                                        <TextBlock DockPanel.Dock="Right" Text="Link not found: reinstall it or pick another." Foreground="{StaticResource WarningBrush}"
+                                        <t:Words DockPanel.Dock="Right" Text="{t:T 'Summary / Link not found: reinstall it or…'}" Foreground="{StaticResource WarningBrush}"
                                                    VerticalAlignment="Center" Margin="12,0,0,0" Visibility="{Binding ShowsNoLink, Converter={StaticResource BoolToVisibility}}" />
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Details}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="12,0,0,0" />
-                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                                        <t:Words DockPanel.Dock="Right" Text="{Binding Details}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                                        <t:Words Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
                                     </DockPanel>
-                                    <TextBlock Text="{Binding NpcList}" Style="{StaticResource Muted}" FontSize="11" Margin="12,2,0,0" TextWrapping="Wrap" />
+                                    <t:Words Text="{Binding NpcList}" Style="{StaticResource Muted}" FontSize="11" Margin="12,2,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -170,48 +174,25 @@
                 </ScrollViewer>
             </StackPanel>
 
-            <!-- SKSE or Address Library missing -->
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,10" Visibility="{Binding Missing.Count, Converter={StaticResource NullToCollapsed}}">
-                <TextBlock Text="NAM needs SKSE and Address Library for SKSE Plugins to show your picks in game." Foreground="{StaticResource WarningBrush}"
-                           VerticalAlignment="Center" TextWrapping="Wrap" />
-                <ItemsControl ItemsSource="{Binding Missing}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel Orientation="Horizontal" Margin="16,0,0,0">
-                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                                <Button Content="Open page" Command="{Binding OpenCommand}" Margin="8,0,0,0" Padding="8,2" />
-                            </StackPanel>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            <!-- NAM's game part isn't installed -->
-            <TextBlock Text="NAM SKSE not found. Please install NAM with your mod manager." Foreground="{StaticResource WarningBrush}" Margin="0,0,0,10" TextWrapping="Wrap"
-                       Visibility="{Binding NamSkseMissing, Converter={StaticResource BoolToVisibility}}" />
-
-            </StackPanel>
-
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right">
-                    <TextBlock Text="Saved." Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Right" Margin="0,0,0,6"
+                    <t:Words Text="{t:T 'Summary / Saved.'}" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Right" Margin="0,0,0,6"
                                Visibility="{Binding JustSaved, Converter={StaticResource BoolToVisibility}}" />
                     <StackPanel Orientation="Horizontal">
-                        <Button Content="Back" Command="{Binding BackCommand}" Margin="0" />
-                        <Button Content="Add-ons" Command="{Binding EditAddOnsCommand}" Margin="8,0,0,0"
-                                IsEnabled="{Binding HasAddOnAnswers}" ToolTip="Change which mods are used as add-ons for your faces" ToolTipService.ShowOnDisabled="True" />
-                        <Button Content="Save" Style="{StaticResource PrimaryButton}" Command="{Binding SaveCommand}" Padding="22,7" Margin="8,0,0,0" />
+                        <Button Content="{t:T 'Summary / Back'}" Command="{Binding BackCommand}" Margin="0" />
+                        <Button Content="{t:T 'Summary / Add-ons'}" Command="{Binding EditAddOnsCommand}" Margin="8,0,0,0"
+                                IsEnabled="{Binding HasAddOnAnswers}" ToolTip="{t:T 'Summary / Change which mods are used as… (tooltip)'}" ToolTipService.ShowOnDisabled="True" />
+                        <Button Content="{t:T 'Summary / Save'}" Style="{StaticResource PrimaryButton}" Command="{Binding SaveCommand}" Padding="22,7" Margin="8,0,0,0" />
                     </StackPanel>
                 </StackPanel>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="You have unsaved changes." Foreground="{StaticResource WarningBrush}"
+                    <t:Words Text="{t:T 'Summary / You have unsaved changes.'}" Foreground="{StaticResource WarningBrush}"
                                Visibility="{Binding HasUnsaved, Converter={StaticResource BoolToVisibility}}" />
-                    <TextBlock Text="Install the mods listed above first." Foreground="{StaticResource WarningBrush}"
+                    <t:Words Text="{t:T 'Summary / Install the mods listed above first.'}" Foreground="{StaticResource WarningBrush}"
                                Visibility="{Binding ToInstall.Count, Converter={StaticResource NullToCollapsed}}" />
-                    <TextBlock Text="{Binding ProgressText}" Style="{StaticResource Muted}"
+                    <t:Words Text="{Binding ProgressText}" Style="{StaticResource Muted}"
                                Visibility="{Binding ProgressText, Converter={StaticResource NullToCollapsed}}" />
-                    <TextBlock Text="{Binding SavedMessage}" Style="{StaticResource Muted}" TextWrapping="Wrap"
+                    <t:Words Text="{Binding SavedMessage}" Style="{StaticResource Muted}" TextWrapping="Wrap"
                                Visibility="{Binding SavedMessage, Converter={StaticResource NullToCollapsed}}" />
                 </StackPanel>
             </DockPanel>

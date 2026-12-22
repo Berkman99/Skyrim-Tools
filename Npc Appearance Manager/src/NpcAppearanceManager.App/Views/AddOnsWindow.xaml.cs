@@ -1,16 +1,17 @@
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using NpcAppearanceManager.Core.Build;
+using NpcAppearanceManager.Core.Text;
 
 namespace NpcAppearanceManager.App.Views;
 
-public sealed partial class AddOnOption(string key, string name, bool isTicked, string? note = null) : ObservableObject
+public sealed partial class AddOnOption(string key, string name, bool isTicked, Func<string>? note = null) : ObservableObject
 {
     public string Key { get; } = key;
     public string Name { get; } = name;
 
     /// <summary>Why it's probably not an add-on, shown on its tag (null: no tag).</summary>
-    public string? Note { get; } = note;
+    public string? Note => note?.Invoke();
     [ObservableProperty] private bool _isTicked = isTicked;
 }
 
@@ -22,7 +23,7 @@ public sealed partial class AddOnGroupView(string faceMod, IReadOnlyList<AddOnOp
     public IReadOnlyList<AddOnOption> Likely { get; } = options.Where(o => o.Note == null).ToList();
     public IReadOnlyList<AddOnOption> Unlikely { get; } = options.Where(o => o.Note != null).ToList();
     public bool HasUnlikely => Unlikely.Count > 0;
-    public string UnlikelyHeader => $"Probably not add-ons ({Unlikely.Count})";
+    public string UnlikelyHeader => NamText.Get("Add-ons window / Probably not add-ons", ("count", Unlikely.Count));
 
     /// <summary>The folded line is open (it starts open when one of them is ticked).</summary>
     [ObservableProperty] private bool _isUnlikelyOpen = options.Any(o => o.Note != null && o.IsTicked);
@@ -41,13 +42,13 @@ public partial class AddOnsWindow : Window
         InitializeComponent();
         if (editing)
         {
-            Heading.Text = "Your add-ons";
-            Explanation.Text = "Mods NAM asked you about. Ticked ones are used with your faces. Save again to apply changes.";
-            OkButton.Content = "Done";
+            LiveText.Set(this, "Heading", () => Heading.Text = NamText.Get("Add-ons window / Your add-ons (from Summary)"));
+            LiveText.Set(this, "Explanation", () => Explanation.Text = NamText.Get("Add-ons window / Your add-ons explanation (from Summary)"));
+            LiveText.Set(this, "Ok", () => OkButton.Content = NamText.Get("Add-ons window / Done (from Summary)"));
         }
         _groups = asked.Select(g => new AddOnGroupView(g.FaceMod, g.AddOns
             .Select(a => new AddOnOption(AddOnScan.Key(g.FaceMod, a), a, ticked.Contains(AddOnScan.Key(g.FaceMod, a)),
-                g.LikeAnotherFace.Contains(a) ? "Its plugin has another face mod's look for this NPC." : null)).ToList())).ToList();
+                g.LikeAnotherFace.Contains(a) ? () => NamText.Get("Add-ons window / Another face mod's look (tooltip)") : null)).ToList())).ToList();
         Groups.ItemsSource = _groups;
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
     }
