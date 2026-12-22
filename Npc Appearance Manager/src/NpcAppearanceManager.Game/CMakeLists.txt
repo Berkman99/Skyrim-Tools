@@ -1,7 +1,14 @@
 cmake_minimum_required(VERSION 3.25)
 
 # NAM's game part: an SKSE plugin that gives picked NPCs their faces when Skyrim starts.
-project(NpcAppearanceManager VERSION 1.0.0 LANGUAGES CXX)
+# Its version is NAM's own, from the one place a release sets it (a new number there builds the game part again).
+set(NAM_APP_PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/../NpcAppearanceManager.App/NpcAppearanceManager.App.csproj")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NAM_APP_PROJECT}")
+file(READ "${NAM_APP_PROJECT}" NAM_APP_PROJECT_TEXT)
+if(NOT NAM_APP_PROJECT_TEXT MATCHES "<Version>([0-9]+\\.[0-9]+\\.[0-9]+)</Version>")
+    message(FATAL_ERROR "No <Version>x.x.x</Version> in ${NAM_APP_PROJECT}")
+endif()
+project(NpcAppearanceManager VERSION ${CMAKE_MATCH_1} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -70,6 +77,8 @@ add_library(${PROJECT_NAME} SHARED
     src/Log/Trail.h
     src/Picks/Forms.cpp
     src/Picks/Forms.h
+    src/Picks/List.cpp
+    src/Picks/List.h
     src/Picks/Looks.cpp
     src/Picks/Looks.h
     src/Picks/Picks.cpp
@@ -88,7 +97,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     ZLIB::ZLIB
     ${DETOURS_LIBRARY}
 )
-target_compile_definitions(${PROJECT_NAME} PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_definitions(${PROJECT_NAME} PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+    NAM_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} NAM_VERSION_MINOR=${PROJECT_VERSION_MINOR} NAM_VERSION_PATCH=${PROJECT_VERSION_PATCH})
 target_compile_options(${PROJECT_NAME} PRIVATE /W4 /permissive- /Zc:preprocessor /utf-8 /EHsc /MP)
 
 # NAM ships the built game part from lib\Game.

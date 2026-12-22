@@ -136,12 +136,12 @@ public partial class BuildViewModel : ObservableObject
     partial void OnHasUnsavedChanged(bool value) => NotifySave();
 
     /// <summary>"Add-ons": the add-ons you answered (ticked, or asked about), to change which ones are used.</summary>
-    public bool HasAddOnAnswers => _main.Selections.AddOnsAsked.Count > 0 || _main.Selections.AddOns.Count > 0;
+    public bool HasAddOnAnswers => _selections.AddOnsAsked.Count > 0 || _selections.AddOns.Count > 0;
 
     [RelayCommand]
     private void EditAddOns()
     {
-        var selections = _main.Selections;
+        var selections = _selections;
         // Ticks from before NAM noted what it asked are answers too.
         var groups = selections.AddOnsAsked.Concat(selections.AddOns)
             .Select(k => k.Split('|', 2)).Where(p => p.Length == 2)
@@ -172,7 +172,14 @@ public partial class BuildViewModel : ObservableObject
         SaveCommand.NotifyCanExecuteChanged();
     }
 
-    public BuildViewModel(MainViewModel main) => _main = main;
+    /// <summary>The picks this page was made for: they stay its own while NAM changes to another picks profile.</summary>
+    private readonly ProfileSelections _selections;
+
+    public BuildViewModel(MainViewModel main)
+    {
+        _main = main;
+        _selections = main.Selections;
+    }
 
     /// <summary>
     /// Save's lines for NAM.log, one per kind instead of one per NPC: the same add-on question or warning about many NPCs
@@ -229,7 +236,7 @@ public partial class BuildViewModel : ObservableObject
         // game would show: that depends on the profile's mods, this is the same in every profile. Only those NPCs:
         // building every NPC's faces (thousands) would freeze the window.
         string? RedMod(NpcRowViewModel r) => r.HasCopy || r.IsPicked || r.IsTeal ? null
-            : _main.Selections.DontUseMods.FirstOrDefault(m => r.Entry.Looks.Any(l => l.ModName == m));
+            : _selections.DontUseMods.FirstOrDefault(m => r.Entry.Looks.Any(l => l.ModName == m));
         foreach (var row in chooser.Rows.Where(r => r.HasCopy || r.IsPicked || r.IsTeal || r.CustomName != null || RedMod(r) != null))
         {
             // From a Pick mods toggle, not your pick: in its mod's folded line, its cards made when that's opened.
@@ -301,9 +308,9 @@ public partial class BuildViewModel : ObservableObject
             chooser.LoadTiles(cards.SelectMany(e => new[] { e.Before, e.After }).OfType<LookTileViewModel>().ToList(), token);
             return cards;
         }
-        foreach (var mod in _main.Selections.UseMods)
+        foreach (var mod in _selections.UseMods)
             if (byUse.TryGetValue(mod, out var list)) UseGroups.Add(new SummaryGroup(mod, list, Cards));
-        foreach (var mod in _main.Selections.DontUseMods)
+        foreach (var mod in _selections.DontUseMods)
             if (byDontUse.TryGetValue(mod, out var list)) DontUseGroups.Add(new SummaryGroup(mod, list, Cards));
         OnPropertyChanged(nameof(HasUseGroups));
         OnPropertyChanged(nameof(HasDontUseGroups));
@@ -319,10 +326,10 @@ public partial class BuildViewModel : ObservableObject
         foreach (var (name, url, npcs) in chooser.MissingPicks()) lines.Add((name, url, npcs, null, null));
         // Pick mods' "Use" and "Don't use" mods that aren't installed: one line each, with what you set it to.
         var installed = _main.Setup.AllMods.Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        string? ModUrl(string mod) => _main.Selections.KnownModIds.TryGetValue(mod, out var id) ? $"https://www.nexusmods.com/skyrimspecialedition/mods/{id}" : null;
-        foreach (var mod in _main.Selections.UseMods.Where(m => !installed.Contains(m)))
+        string? ModUrl(string mod) => _selections.KnownModIds.TryGetValue(mod, out var id) ? $"https://www.nexusmods.com/skyrimspecialedition/mods/{id}" : null;
+        foreach (var mod in _selections.UseMods.Where(m => !installed.Contains(m)))
             lines.Add((mod, ModUrl(mod), [], null, () => NamText.Get("Summary / Missing mod: use")));
-        foreach (var mod in _main.Selections.DontUseMods.Where(m => !installed.Contains(m)))
+        foreach (var mod in _selections.DontUseMods.Where(m => !installed.Contains(m)))
             lines.Add((mod, ModUrl(mod), [], null, () => NamText.Get("Summary / Missing mod: don't use")));
         // One line per mod, whichever steps need it.
         foreach (var g in lines.GroupBy(l => l.Name, StringComparer.OrdinalIgnoreCase))
@@ -330,7 +337,7 @@ public partial class BuildViewModel : ObservableObject
                 g.SelectMany(l => l.Npcs).Distinct().OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToList(), ShowMessage,
                 g.Select(l => l.MarkInstalled).FirstOrDefault(a => a != null), g.Select(l => l.Note).FirstOrDefault(n => n != null)));
 
-        HasUnsaved = !string.Equals(PicksText(), _main.Selections.SavedPicks ?? "", StringComparison.OrdinalIgnoreCase);
+        HasUnsaved = !string.Equals(PicksText(), _selections.SavedPicks ?? "", StringComparison.OrdinalIgnoreCase);
         if (HasUnsaved) JustSaved = false;
         OnPropertyChanged(nameof(HasAddOnAnswers));
         NotifySave();
@@ -342,7 +349,7 @@ public partial class BuildViewModel : ObservableObject
     /// </summary>
     private string PicksText()
     {
-        var s = _main.Selections;
+        var s = _selections;
         return string.Join("\n", s.Choices.Select(p => $"pick {p.Key}={p.Value}")
         .Concat(s.Copies.Select(c => $"copy {c.Key}={c.Value.From} {c.Value.Face}"))
         .Concat(s.Names.Select(n => $"name {n.Key}={n.Value}"))
@@ -365,7 +372,7 @@ public partial class BuildViewModel : ObservableObject
     /// </summary>
     private Dictionary<Mutagen.Bethesda.Plugins.FormKey, IReadOnlyList<(Core.Scanning.NpcLook Look, string Mod)>> NextInLine(NpcChooserViewModel chooser)
     {
-        var red = _main.Selections.DontUseMods.ToHashSet();
+        var red = _selections.DontUseMods.ToHashSet();
         var result = new Dictionary<Mutagen.Bethesda.Plugins.FormKey, IReadOnlyList<(Core.Scanning.NpcLook, string)>>();
         if (red.Count == 0) return result;
         foreach (var row in chooser.Rows)
@@ -411,17 +418,17 @@ public partial class BuildViewModel : ObservableObject
             var index = _main.Index!;
             var preScan = _main.PreScan;
             var ownSkin = OwnSkinNpcs(chooser);
-            var ownSkinMods = _main.Selections.OwnSkinMods.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var ownSkinMods = _selections.OwnSkinMods.ToHashSet(StringComparer.OrdinalIgnoreCase);
             // The old "Use own skin" checkbox, before any Save checked the faces: every face mod, as it was.
             if (_main.Settings.UseOwnSkin) ownSkinMods.UnionWith(MainViewModel.OwnSkinFaces(chooser).Select(f => f.Mod));
-            var ownSkinKnown = new Dictionary<string, OwnSkinFit>(_main.Selections.OwnSkinChecked, StringComparer.OrdinalIgnoreCase);
+            var ownSkinKnown = new Dictionary<string, OwnSkinFit>(_selections.OwnSkinChecked, StringComparer.OrdinalIgnoreCase);
             var yours = YourNpcs(chooser);
             // Only the faces that get written have add-ons to ask about, not every NPC's face as it is now.
             var clock = Stopwatch.StartNew();
             var addOns = await Task.Run(() => AddOnScan.Find(setup, preScan, index, PicksWriter.PicksToWrite(index, choices, yours: yours)));
             NamLog.Write($"Save: add-on check took {clock.Elapsed.TotalSeconds:0.00} s.");
 
-            var selections = _main.Selections;
+            var selections = _selections;
             var progress = new Progress<string>(m => LiveText.Set(this, "ProgressText", () => ProgressText = m));
             PicksRequest Request() => new()
             {
@@ -430,6 +437,7 @@ public partial class BuildViewModel : ObservableObject
                 Choices = choices,
                 Names = chooser.GetNames(),
                 SavedFolder = StorageLocation.Current,
+                ListFolder = PicksProfiles.FolderOf(_main.Settings.PicksProfileInUse?.Id),
                 AddOns = addOns,
                 AddOnTicks = selections.AddOns.ToHashSet(StringComparer.OrdinalIgnoreCase),
                 AddOnsAsked = selections.AddOnsAsked.ToHashSet(StringComparer.OrdinalIgnoreCase),
@@ -473,7 +481,7 @@ public partial class BuildViewModel : ObservableObject
             foreach (var warning in Grouped(report.Warnings.Where(w => !w.StartsWith("Asking whether", StringComparison.Ordinal)))) NamLog.Write("Save warning: " + warning);
             NamLog.Write("Save took " + string.Join(", ", report.Timings.Select(t => $"{t.Step} {t.Seconds:0.00} s")) + $" (meshes read {report.MeshesRead}, remembered {report.MeshesReused})");
 
-            _main.Selections.SavedPicks = PicksText();
+            _selections.SavedPicks = PicksText();
             OnPropertyChanged(nameof(HasAddOnAnswers));
             _main.SaveSettings();
             HasUnsaved = false;
@@ -495,7 +503,7 @@ public partial class BuildViewModel : ObservableObject
     /// <summary>No manager, "I've installed it": FaceFinder's mod counts as copied into Data from now on, and the mods are read again.</summary>
     private async Task MarkInstalledAsync(int faceFinderModId)
     {
-        var byHand = _main.Selections.InstalledByHand;
+        var byHand = _selections.InstalledByHand;
         if (!byHand.Contains(faceFinderModId)) byHand.Add(faceFinderModId);
         _main.SaveSettings();
         await _main.LoadNpcsAsync();

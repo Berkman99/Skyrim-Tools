@@ -14,10 +14,10 @@ public static class SaveRecord
 {
     public const string FileName = "Last Save per NPC.txt";
 
-    private static string Path => System.IO.Path.Combine(StorageLocation.Current, FileName);
+    private static string PathIn(string folder) => System.IO.Path.Combine(folder, FileName);
 
-    /// <summary>Keeps the last Save's record of each NPC (by its FormKey), in place of the one before.</summary>
-    public static void Store(IReadOnlyDictionary<string, List<string>> byNpc)
+    /// <summary>Keeps the last Save's record of each NPC (by its FormKey), in place of the one before. Each picks profile has its own, in <paramref name="folder"/>.</summary>
+    public static void Store(IReadOnlyDictionary<string, List<string>> byNpc, string folder)
     {
         var text = new StringBuilder();
         foreach (var (npc, lines) in byNpc)
@@ -27,8 +27,8 @@ public static class SaveRecord
         }
         try
         {
-            Directory.CreateDirectory(StorageLocation.Current);
-            File.WriteAllText(Path, text.ToString(), new UTF8Encoding(false));
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(PathIn(folder), text.ToString(), new UTF8Encoding(false));
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
@@ -37,14 +37,15 @@ public static class SaveRecord
     }
 
     /// <summary>What the last Save wrote for this NPC (none: it wasn't in it).</summary>
-    public static List<string> Of(string npc)
+    public static List<string> Of(string npc, string folder)
     {
         var lines = new List<string>();
         try
         {
-            if (!File.Exists(Path)) return lines;
+            var path = PathIn(folder);
+            if (!File.Exists(path)) return lines;
             var mine = false;
-            foreach (var line in File.ReadLines(Path))
+            foreach (var line in File.ReadLines(path))
             {
                 if (line.StartsWith("== ", StringComparison.Ordinal)) { if (mine) break; mine = line[3..] == npc; }
                 else if (mine) lines.Add(line);

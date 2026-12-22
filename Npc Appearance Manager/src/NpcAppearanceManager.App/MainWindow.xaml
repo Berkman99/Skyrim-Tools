@@ -135,7 +135,7 @@
                                                 <Border Height="144" CornerRadius="5,5,0,0" Background="{StaticResource PictureBackBrush}" ClipToBounds="True">
                                                     <Grid>
                                                         <Image Source="{Binding Tile.Image}" Stretch="UniformToFill" />
-                                                        <t:Words Text="{Binding Tile.PictureStatus}" Style="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                        <t:Words Text="{Binding Tile.PictureStatus}" Style="{StaticResource Muted}" TextWrapping="Wrap" TextAlignment="Center" Margin="8" ToolTip="{Binding Tile.PictureStatusHover}" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                                    Visibility="{Binding Tile.PictureStatus, Converter={StaticResource NullToCollapsed}}" />
                                                         <ContentControl Style="{StaticResource InUseBadge}" DataContext="{Binding Tile}" />
                                                     </Grid>

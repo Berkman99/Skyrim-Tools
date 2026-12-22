@@ -144,7 +144,13 @@ public sealed class AppSettings
     public Environment.ModManager? Manager { get; set; }
 
     public string? Mo2IniPath { get; set; }
-    public string? Mo2Profile { get; set; }
+
+    /// <summary>
+    /// Settings' "MO2 profile" / "Vortex profile" when you chose one: the MO2 (its ini) or "vortex" → the profile NAM stays on.
+    /// None: Automatic, NAM follows the one that's active.
+    /// </summary>
+    public Dictionary<string, string> FixedProfiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public string? GameFolder { get; set; }
 
     // Remembered UI state.
@@ -226,7 +232,8 @@ public sealed class AppSettings
     /// <summary>"Hide mods not installed": FaceFinder faces of mods you don't have aren't shown (a picked one still is).</summary>
     public bool HideNotInstalled { get; set; }
 
-    public MugshotGeneratorKind Generator { get; set; } = MugshotGeneratorKind.Off;
+    /// <summary>What draws the mugshots that neither your folder nor FaceFinder has. On from the start, so nobody opens NAM to empty pages.</summary>
+    public MugshotGeneratorKind Generator { get; set; } = MugshotGeneratorKind.InternalRenderer;
 
     /// <summary>"Render all NPCs": renders every missing mugshot in the background, not just the NPC you open.</summary>
     public bool RenderAllNpcs { get; set; }
@@ -243,8 +250,27 @@ public sealed class AppSettings
     /// <summary>Mod name → folder name inside the mugshots folder, when they differ.</summary>
     public Dictionary<string, string> MugshotFolderLinks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Your picks, copies, names and favorites: the same in every profile and mod manager.</summary>
+    /// <summary>The picks, copies, names and favorites of the "Default" picks profile: every modlist's, until you choose another for it.</summary>
     public ProfileSelections? Picks { get; set; }
+
+    /// <summary>The picks profiles you made in Settings.</summary>
+    public List<PicksProfile> PicksProfiles { get; set; } = [];
+
+    /// <summary>Modlist (<see cref="Core.Settings.PicksProfiles.KeyOf(Environment.GameSetup)"/>) → the picks profile (its id) you last chose there. None: "Default".</summary>
+    public Dictionary<string, string> PicksProfileOf { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The modlist NAM has open.</summary>
+    [JsonIgnore]
+    public string? Modlist { get; set; }
+
+    /// <summary>The picks profile the open modlist uses (null: "Default").</summary>
+    [JsonIgnore]
+    public PicksProfile? PicksProfileInUse =>
+        Modlist != null && PicksProfileOf.TryGetValue(Modlist, out var id) ? PicksProfiles.FirstOrDefault(p => p.Id == id) : null;
+
+    /// <summary>The picks of the open modlist's picks profile.</summary>
+    [JsonIgnore]
+    public ProfileSelections Selected => PicksProfileInUse?.Picks ?? Shared;
 
     /// <summary>Picks kept per profile before they were shared; read once into <see cref="Picks"/>, left as they were.</summary>
     public Dictionary<string, ProfileSelections> Profiles { get; set; } = [];
@@ -292,6 +318,9 @@ public sealed class AppSettings
                     loaded.MugshotFolderLinks = new Dictionary<string, string>(loaded.MugshotFolderLinks, StringComparer.OrdinalIgnoreCase);
                     foreach (var profile in loaded.Profiles.Values) profile.IgnoreKeyCase();
                     loaded.Picks?.IgnoreKeyCase();
+                    foreach (var profile in loaded.PicksProfiles) profile.Picks.IgnoreKeyCase();
+                    loaded.PicksProfileOf = new Dictionary<string, string>(loaded.PicksProfileOf, StringComparer.OrdinalIgnoreCase);
+                    loaded.FixedProfiles = new Dictionary<string, string>(loaded.FixedProfiles, StringComparer.OrdinalIgnoreCase);
                     loaded.Picks ??= Merge(loaded.Profiles.Values);
                     return loaded;
                 }
@@ -312,7 +341,7 @@ public sealed class AppSettings
         File.Move(tmp, FilePath, overwrite: true);
     }
 
-    /// <summary>The shared picks (made on first use).</summary>
+    /// <summary>The "Default" picks (made on first use).</summary>
     [JsonIgnore]
     public ProfileSelections Shared => Picks ??= new ProfileSelections();
 

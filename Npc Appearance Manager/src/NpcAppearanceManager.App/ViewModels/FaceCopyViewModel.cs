@@ -46,8 +46,12 @@ public partial class FaceCopyViewModel : ObservableObject
     [ObservableProperty] private string _sourceRaceFilter;
     [ObservableProperty] private string _summary = "";
 
+    /// <summary>The picks this page was made for: they stay its own while NAM changes to another picks profile.</summary>
+    private readonly ProfileSelections _selections;
+
     public FaceCopyViewModel(MainViewModel main, NpcChooserViewModel chooser)
     {
+        _selections = main.Selections;
         _main = main;
         Chooser = chooser;
         var s = main.Settings;
@@ -71,7 +75,7 @@ public partial class FaceCopyViewModel : ObservableObject
         FillSourceRaces();
 
         // The NPC 1 and NPC 2 you had last time.
-        var selections = main.Selections;
+        var selections = _selections;
         Target = chooser.Rows.FirstOrDefault(r => string.Equals(r.Entry.FormKey.ToString(), selections.LastCopyTarget, StringComparison.OrdinalIgnoreCase) && !r.IsLocked);
         if (chooser.Rows.FirstOrDefault(r => string.Equals(r.Entry.FormKey.ToString(), selections.LastCopySource, StringComparison.OrdinalIgnoreCase)) is { } source && source != Target)
             Source = source;
@@ -134,7 +138,7 @@ public partial class FaceCopyViewModel : ObservableObject
         if (oldValue != null && !TargetMatches(oldValue) || newValue != null && !TargetView.Contains(newValue)) { RedrawTarget(); FillTargetRaces(); } // NPC 1 kept for being selected goes
         ShowTiles();
         ResetPickCommand.NotifyCanExecuteChanged();
-        _main.Selections.LastCopyTarget = newValue?.Entry.FormKey.ToString();
+        _selections.LastCopyTarget = newValue?.Entry.FormKey.ToString();
         _main.SaveSettingsSoon();
     }
 
@@ -150,7 +154,7 @@ public partial class FaceCopyViewModel : ObservableObject
         // NPC 2 stays in the list while it's selected, whatever the search and filters say; the one before it goes if it doesn't fit.
         if (oldValue != null && !SourceMatches(oldValue) || newValue != null && !SourceView.Contains(newValue)) RefreshSource();
         ShowTiles();
-        _main.Selections.LastCopySource = newValue?.Entry.FormKey.ToString();
+        _selections.LastCopySource = newValue?.Entry.FormKey.ToString();
         _main.SaveSettingsSoon();
     }
 

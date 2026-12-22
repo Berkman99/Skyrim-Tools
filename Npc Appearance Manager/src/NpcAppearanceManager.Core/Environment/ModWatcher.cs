@@ -18,7 +18,8 @@ public sealed class ModWatcher : IDisposable
     private readonly List<string> _ignored;
 
     /// <param name="ignored">NAM's own folders (mugshots, saved files): what NAM writes there isn't a change to your mods.</param>
-    public ModWatcher(GameSetup setup, IEnumerable<string?> ignored)
+    /// <param name="followsMo2">Another profile selected in MO2 is a change too.</param>
+    public ModWatcher(GameSetup setup, IEnumerable<string?> ignored, bool followsMo2 = false)
     {
         _ignored = ignored.OfType<string>().Where(f => f.Length > 0)
             .Select(f => Path.GetFullPath(f).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar).ToList();
@@ -26,12 +27,33 @@ public sealed class ModWatcher : IDisposable
         {
             Watch(mo2.ModsDirectory, subfolders: true);
             if (setup.ProfileName != null) Watch(mo2.ProfileDirectory(setup.ProfileName), subfolders: false);
+            if (followsMo2) WatchSelectedProfile(mo2, setup.ProfileName);
         }
         else
         {
             Watch(setup.DataFolder, subfolders: true);
             Watch(Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "Skyrim Special Edition"), subfolders: false);
         }
+    }
+
+    // MO2 writes its ini for many reasons: only another profile in it counts.
+    private void WatchSelectedProfile(Mo2Instance mo2, string? profile)
+    {
+        try
+        {
+            var watcher = new FileSystemWatcher(Path.GetDirectoryName(mo2.IniPath)!, Path.GetFileName(mo2.IniPath));
+            void Look()
+            {
+                try { if (Mo2Instance.Load(mo2.IniPath).SelectedProfile is { } now && now != profile) Note(Path.Combine(mo2.ProfileDirectory(now), "modlist.txt")); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex); } // MO2 is writing it: the next change tells
+            }
+            watcher.Changed += (_, _) => Look();
+            watcher.Created += (_, _) => Look();
+            watcher.Renamed += (_, _) => Look(); // MO2 writes a new ini, then gives it this name
+            watcher.EnableRaisingEvents = true;
+            _watchers.Add(watcher);
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(ex); }
     }
 
     private void Watch(string folder, bool subfolders)

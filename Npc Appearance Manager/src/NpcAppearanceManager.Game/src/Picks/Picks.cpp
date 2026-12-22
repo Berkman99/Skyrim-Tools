@@ -9,6 +9,7 @@
 #include "Files/PatchFiles.h"
 #include "Files/Redirect.h"
 #include "Picks/Forms.h"
+#include "Picks/List.h"
 #include "Picks/Looks.h"
 #include "Picks/Voices.h"
 
@@ -1336,7 +1337,7 @@ namespace NAM::Picks
         // (Its forms and NPCs only exist once the plugins are loaded.)
         void ReadList()
         {
-            const auto path = SavedFolder() / "Picks.toml";
+            const auto path = ListFolder() / "Picks.toml";
             if (!std::filesystem::exists(path)) {
                 SKSE::log::info("No picks list at {}.", path.string());
                 return;

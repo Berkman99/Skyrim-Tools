@@ -11,7 +11,7 @@
                             <ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill" />
                         </Border.Background>
                     </Border>
-                    <t:Words Text="{Binding PictureStatus}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" TextAlignment="Center"
+                    <t:Words Text="{Binding PictureStatus}" ToolTip="{Binding PictureStatusHover}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" TextAlignment="Center"
                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8"
                                Visibility="{Binding PictureStatus, Converter={StaticResource NullToCollapsed}}" />
                 </Grid>

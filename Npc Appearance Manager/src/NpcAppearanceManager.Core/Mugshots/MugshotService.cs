@@ -14,6 +14,16 @@ public interface IMugshotGenerator
     Task<bool> GenerateAsync(NpcLook look, string outputPng, CancellationToken ct);
 }
 
+/// <summary>Why a face without a picture wasn't rendered.</summary>
+public enum NotRendered
+{
+    /// <summary>Nothing went wrong: the renderer is off, or there's no face to render.</summary>
+    No,
+    InternalRendererCantStart,
+    PortraitCreatorMissing,
+    ThisFaceFailed,
+}
+
 /// <summary>
 /// Finds a picture for a look, in this order: your own mugshot folder, FaceFinder (loaded from the web when shown,
 /// never saved), then generated.
@@ -220,6 +230,22 @@ public sealed class MugshotService
             _failedRenders[FailKey(modName, npc)] = true;
         }
         return null;
+    }
+
+    /// <summary>What's wrong with the renderer you chose (<see cref="NotRendered.No"/>: it runs, or it's off).</summary>
+    public NotRendered RendererProblem => Generator != null ? NotRendered.No : _settings.Generator switch
+    {
+        MugshotGeneratorKind.InternalRenderer => NotRendered.InternalRendererCantStart,
+        MugshotGeneratorKind.PortraitCreator => NotRendered.PortraitCreatorMissing,
+        _ => NotRendered.No,
+    };
+
+    /// <summary>Why a look <see cref="GetAsync"/> found no picture for wasn't rendered.</summary>
+    public NotRendered WhyNotRendered(string modName, NpcLook? look, FormKey npc)
+    {
+        if (look == null || modName == OriginalLookName || _settings.Generator == MugshotGeneratorKind.Off) return NotRendered.No;
+        if (RendererProblem is var problem and not NotRendered.No) return problem;
+        return _failedRenders.ContainsKey(FailKey(modName, npc)) ? NotRendered.ThisFaceFailed : NotRendered.No;
     }
 
     /// <summary>The picture of a face from a mod you don't have: your mugshots folder first, else FaceFinder's address.</summary>

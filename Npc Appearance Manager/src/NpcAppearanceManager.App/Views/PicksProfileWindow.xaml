@@ -1,0 +1,46 @@
+<Window x:Class="NpcAppearanceManager.App.Views.PicksProfileWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:t="clr-namespace:NpcAppearanceManager.App.Views"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{t:T 'Picks profile window / New picks profile (window title)'}" Width="380" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{StaticResource WindowBrush}" Foreground="{StaticResource TextBrush}" FontFamily="Segoe UI" FontSize="13">
+    <Window.Resources>
+        <Style x:Key="Dot" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <Grid Width="16" Height="16" VerticalAlignment="Center">
+                                <Ellipse x:Name="Ring" Stroke="{StaticResource MutedTextBrush}" StrokeThickness="1.5" Fill="{StaticResource SurfaceBrush}" />
+                                <Ellipse x:Name="Mark" Width="8" Height="8" Fill="{StaticResource AccentBrush}" Visibility="Collapsed" />
+                            </Grid>
+                            <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Mark" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="Ring" Property="Stroke" Value="{StaticResource AccentBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <StackPanel Margin="20,18,20,16">
+        <TextBox x:Name="NameBox" MaxLength="60" Tag="{t:T 'Picks profile window / Name (hint)'}" TextChanged="NameTyped" />
+        <t:Words x:Name="Problem" Foreground="{StaticResource WarningBrush}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+        <StackPanel x:Name="Start" Margin="0,14,0,0">
+            <RadioButton x:Name="Empty" Style="{StaticResource Dot}" IsChecked="True"><t:Words Text="{t:T 'Picks profile window / Start empty'}" /></RadioButton>
+            <RadioButton x:Name="CopyCurrent" Style="{StaticResource Dot}"><t:Words x:Name="CopyText" /></RadioButton>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button x:Name="Create" Content="{t:T 'Picks profile window / Create'}" Style="{StaticResource PrimaryButton}" IsDefault="True" Click="Done" />
+            <Button x:Name="Rename" Content="{t:T 'Picks profile window / Rename'}" Style="{StaticResource PrimaryButton}" Click="Done" Visibility="Collapsed" />
+            <Button Content="{t:T 'Picks profile window / Cancel'}" IsCancel="True" Margin="8,0,0,0" />
+        </StackPanel>
+    </StackPanel>
+</Window>

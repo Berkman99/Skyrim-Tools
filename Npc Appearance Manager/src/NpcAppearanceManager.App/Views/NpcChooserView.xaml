@@ -158,7 +158,7 @@
                                 <StackPanel>
                                     <Grid Height="{Binding DataContext.PictureSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Background="{StaticResource PictureBackBrush}">
                                         <Image Source="{Binding Image}" Stretch="UniformToFill" />
-                                        <t:Words Text="{Binding PictureStatus}" Foreground="{StaticResource MutedTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        <t:Words Text="{Binding PictureStatus}" Foreground="{StaticResource MutedTextBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="8" ToolTip="{Binding PictureStatusHover}" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                    Visibility="{Binding PictureStatus, Converter={StaticResource NullToCollapsed}}" />
                                         <ContentControl Style="{StaticResource InUseBadge}" />
                                     </Grid>

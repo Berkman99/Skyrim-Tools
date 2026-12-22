@@ -14,9 +14,11 @@ public static class SetupLog
         var parts = typeof(AppSettings).GetProperties()
             .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0)
             .Where(p => p.PropertyType == typeof(bool) || Nullable.GetUnderlyingType(p.PropertyType)?.IsEnum == true || p.PropertyType.IsEnum
-                        || p.Name is nameof(AppSettings.Mo2Profile) || p.Name.EndsWith("Filter", StringComparison.Ordinal))
+                        || p.Name.EndsWith("Filter", StringComparison.Ordinal))
             .Select(p => $"{p.Name} {p.GetValue(settings) ?? "none"}");
         NamLog.Write("Settings: " + string.Join(", ", parts));
+        NamLog.Write($"Picks profile: {settings.PicksProfileInUse?.Name ?? "Default"} (of {settings.PicksProfiles.Count + 1}). Profile you chose for NAM to stay on: "
+            + (settings.FixedProfiles.Count == 0 ? "none" : string.Join("; ", settings.FixedProfiles.Select(f => $"{f.Value} ({f.Key})"))) + ".");
     }
 
     /// <summary>
