@@ -147,7 +147,7 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
                     Camera = File.Exists(head) && FaceMeshCheck.HasStrayVertices(head) ? HeadOnlyFraming : PortraitFraming,
                     EnableNormalMapHack = true,
                     UseModdedFallbackTextures = true,
-                    AdditionalScopes = BuildScopes(look, head),
+                    AdditionalScopes = BuildScopes(look, head, paths),
                     AllowLoadOrderFallback = true,
                     VanillaLooseOverridesBsa = true,
                     VanillaLooseOverridesModLoose = false,
@@ -251,11 +251,11 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
     }
 
     /// <summary>Vanilla data first, then the look's own mod folder (the renderer searches last-to-first).</summary>
-    private IReadOnlyList<RenderScope> BuildScopes(NpcLook look, string head)
+    private IReadOnlyList<RenderScope> BuildScopes(NpcLook look, string head, ResolvedNpcMeshPaths paths)
     {
         var vanilla = PluginNames.BaseMasters.Concat(_setup.LoadOrder.Select(k => k.FileName.String)
             .Where(p => p.StartsWith("cc", StringComparison.OrdinalIgnoreCase) && _setup.PluginOwner(p) == null)).ToList();
-        var scopes = new List<RenderScope> { new(_setup.DataFolder, vanilla) };
+        var scopes = new List<RenderScope> { new(DataFor(_setup), vanilla) };
         if (look.Source.Mod.IsGameDataFolder) return scopes;
 
         // The mods with the files the face mesh names (hair, eyes, brows, makeup) that its face mod and the game don't
@@ -266,6 +266,16 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
             NpcAppearanceManager.Core.Logging.NamLog.Write($"Mugshot of {look.FaceNpc} ({look.ModName}): textures it doesn't have from {string.Join(", ", holders.Select(h => h.Name + (h.IsEnabled ? "" : " (off)")))}.");
         foreach (var mod in holders.Reverse())
             scopes.Add(new RenderScope(mod.Path, mod.TopPlugins.ToList()) { DeprioritizeBelowDataFolder = true });
+
+        // Data shows another profile's mods: this profile's own loose files (its skin, say) come from its mods' folders.
+        if (_setup.DataShowsOtherProfile)
+        {
+            var shown = (File.Exists(head) ? Textures(NifTextures.Read(head)) : [])
+                .Concat(paths.TxstTextures?.Values.SelectMany(slots => slots.Values) ?? [])
+                .Concat(new[] { paths.BodyMeshPath, paths.HairMeshPath, paths.SkeletonPath }.OfType<string>());
+            foreach (var mod in PicksWriter.LooseWinners(_setup, shown).OrderBy(m => m.Priority))
+                scopes.Add(new RenderScope(mod.Path, mod.TopPlugins.ToList()));
+        }
 
         // Mods the look builds on: the one that adds the NPC, and the ones the look's plugins list as masters
         // (e.g. a patch's textures usually live in the main mod). Outside MO2's virtual Data folder these
@@ -498,16 +508,25 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
         return File.Exists(full) ? full : relative;
     }
 
-    private sealed class DataFolderAdapter : IDataFolderProvider
+    /// <summary>
+    /// Skyrim's Data for the renderer. When Data shows the mods of another profile than NAM's, a folder without files instead:
+    /// Skyrim's own files are all in its archives, which <see cref="BsaAdapter"/> still takes from Data.
+    /// </summary>
+    internal static string DataFor(GameSetup setup) => setup.DataShowsOtherProfile ? NoLooseData.Value : setup.DataFolder;
+
+    private static readonly Lazy<string> NoLooseData = new(() =>
+        Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "NPC Appearance Manager", "Data without mods")).FullName);
+
+    internal sealed class DataFolderAdapter : IDataFolderProvider
     {
         public GameSetup? Setup { get; set; }
         public object? Token { get; set; }
-        public string DataFolderPath => Setup?.DataFolder ?? "";
+        public string DataFolderPath => Setup is { } setup ? DataFor(setup) : "";
         public object CurrentLoadOrderToken => Token ?? this;
     }
 
     /// <summary>Finds files inside archives: a specific mod's archives, or (as the game does) any active plugin's.</summary>
-    private sealed class BsaAdapter : IBsaArchiveProvider
+    internal sealed class BsaAdapter : IBsaArchiveProvider
     {
         private readonly ConcurrentDictionary<string, string?> _broadcastHits = new(StringComparer.OrdinalIgnoreCase);
         private List<string>? _loadOrderArchives;
@@ -536,6 +555,7 @@ internal sealed class InternalRendererGenerator : IMugshotGenerator
         public bool TryLocateInScopedBsa(string subpath, string folderPath, IReadOnlyList<string> modKeyFileNames, out string containingBsaPath)
         {
             containingBsaPath = "";
+            if (_setup is { DataShowsOtherProfile: true } setup && folderPath.Equals(DataFor(setup), StringComparison.OrdinalIgnoreCase)) folderPath = setup.DataFolder;
             if (!Directory.Exists(folderPath)) return false;
             foreach (var archive in Directory.GetFiles(folderPath, "*.bsa"))
             {

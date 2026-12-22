@@ -156,7 +156,8 @@ public sealed class AppSettings
     // Remembered UI state.
     public string NpcSearch { get; set; } = "";
     public string? NpcModFilter { get; set; }
-    public bool ShowSingleLookNpcs { get; set; }
+    /// <summary>"Hide NPCs with single face" in Pick faces and Copy faces' NPC 1 list (off: every NPC shows).</summary>
+    public bool HideSingleLookNpcs { get; set; }
 
     /// <summary>"Show generic NPCs" in Pick faces and Copy faces' NPC 1 list (off: only named characters).</summary>
     public bool ShowGenericNpcs { get; set; }
@@ -175,7 +176,7 @@ public sealed class AppSettings
     // "Copy faces": the NPC 2 list has its own search and filters.
     public string CopySearch { get; set; } = "";
     public string? CopyModFilter { get; set; }
-    public bool CopyShowSingleLookNpcs { get; set; }
+    public bool CopyHideSingleLookNpcs { get; set; }
 
     /// <summary>"Show generic NPCs" in Copy faces' NPC 2 list.</summary>
     public bool CopyShowGenericNpcs { get; set; }
@@ -186,6 +187,9 @@ public sealed class AppSettings
     /// <summary>"Hide disabled" and "Hide picked" on Copy faces' NPC 2 list (its own).</summary>
     public bool CopyHideDisabledNpcs { get; set; }
     public bool CopyHidePickedNpcs { get; set; }
+
+    /// <summary>"Hide used" on Copy faces' NPC 2 list: leaves out NPCs with no free face.</summary>
+    public bool CopyHideUsedNpcs { get; set; }
     public string? CopyGenderFilter { get; set; }
     public string? CopyRaceFilter { get; set; }
 

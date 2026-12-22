@@ -57,6 +57,38 @@ public sealed class ModFolder
         return null;
     }
 
+    /// <summary>A mod's page on Nexus, from its number there.</summary>
+    public static string? NexusPage(int? id, string game = "skyrimspecialedition") => id is > 0 ? $"https://www.nexusmods.com/{game}/mods/{id}" : null;
+
+    /// <summary>
+    /// The mod's web page, as MO2 opens it: the address set for it in MO2 (for mods that aren't from Nexus), else its page
+    /// on Nexus. Null when neither is known. Read from the mod's folder each time, so only ask when it's needed.
+    /// </summary>
+    public string? FindPage()
+    {
+        if (KnownNexusId is { } known) return NexusPage(known);
+        string? url = null, game = null, id = null;
+        var custom = false;
+        try
+        {
+            var meta = System.IO.Path.Combine(Path, "meta.ini");
+            if (!File.Exists(meta)) return null;
+            foreach (var line in File.ReadLines(meta))
+            {
+                string? Value(string key) => line.StartsWith(key, StringComparison.OrdinalIgnoreCase) ? line[key.Length..].Trim().Trim('"') : null;
+                url ??= Value("url=");
+                game ??= Value("gameName=");
+                id ??= Value("modid=");
+                custom |= Value("hasCustomURL=") is { } on && on.Equals("true", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(failure); }
+        if (custom && Uri.TryCreate(url, UriKind.Absolute, out var page) && page.Scheme is "https" or "http") return url;
+        // A mod made for the old Skyrim has its number on that game's Nexus.
+        return NexusPage(int.TryParse(id, out var number) ? number : null,
+            string.Equals(game, "skyrim", StringComparison.OrdinalIgnoreCase) ? "skyrim" : "skyrimspecialedition");
+    }
+
     /// <summary>
     /// Plugins in the mod's "optional" folder: MO2 moves a plugin there to keep it out of the game (often because a
     /// merge replaces it). The game never loads them; NAM reads them for the mod's looks, like a disabled mod's plugins.
@@ -132,6 +164,13 @@ public sealed class GameSetup
 
     /// <summary>No mod manager: every mod was copied into Data.</summary>
     public bool IsNoManager => Manager == ModManager.None;
+
+    /// <summary>
+    /// Mod Organizer is on another profile than this one: run from it, NAM sees that profile's mods in Data, not this one's
+    /// (see <see cref="IsModsFile"/>).
+    /// </summary>
+    public bool DataShowsOtherProfile => Mo2?.SelectedProfile is { } selected && ProfileName != null &&
+        !selected.Equals(ProfileName, StringComparison.OrdinalIgnoreCase);
 
     public string? ResolvePluginPath(string fileName) => _pluginPaths.GetValueOrDefault(fileName);
 
@@ -218,7 +257,9 @@ public sealed class GameSetup
             foreach (var plugin in mod.TopPlugins)
                 if (setup._pluginPaths.TryAdd(plugin, System.IO.Path.Combine(mod.Path, plugin)))
                     setup._pluginOwners[plugin] = mod;
-        setup.AddDataFolderPlugins();
+        var offMods = all.Where(m => !m.IsEnabled).SelectMany(m => m.TopPlugins.Select(p => (Plugin: p, Mod: m)))
+            .ToLookup(x => x.Plugin, x => x.Mod, StringComparer.OrdinalIgnoreCase);
+        setup.AddDataFolderPlugins(f => offMods[f].Any(m => IsModsFile(System.IO.Path.Combine(setup.DataFolder, f), System.IO.Path.Combine(m.Path, f))));
         foreach (var mod in all.Where(m => !m.IsEnabled))
             foreach (var plugin in mod.TopPlugins)
                 if (setup._pluginPaths.TryAdd(plugin, System.IO.Path.Combine(mod.Path, plugin)))
@@ -342,10 +383,11 @@ public sealed class GameSetup
     /// Loose face files in Data come from mods too; NPC reading gives each to the plugin that changes that NPC, the
     /// rest go under "Loose faces in Data".
     /// </summary>
-    public static GameSetup FromGameFolder(string gameFolder, string howFound)
+    /// <param name="pluginsFolder">Where plugins.txt is (null: where the game keeps it).</param>
+    public static GameSetup FromGameFolder(string gameFolder, string howFound, string? pluginsFolder = null)
     {
         var dataFolder = System.IO.Path.Combine(gameFolder, "Data");
-        var loadOrder = BuildLoadOrder(gameFolder, ProfileFiles.ReadPlugins(GamePluginsFolder));
+        var loadOrder = BuildLoadOrder(gameFolder, ProfileFiles.ReadPlugins(pluginsFolder ?? GamePluginsFolder));
 
         var dataFiles = ListTopLevelFiles(dataFolder);
         var pseudo = new List<ModFolder>();
@@ -390,11 +432,27 @@ public sealed class GameSetup
 
     public const string LooseFacesName = "Loose faces in Data";
 
-    private void AddDataFolderPlugins()
+    /// <param name="isMods">A plugin in Data that's a mod's of this setup that's off, not Data's own: left out.</param>
+    private void AddDataFolderPlugins(Func<string, bool>? isMods = null)
     {
         if (!Directory.Exists(DataFolder)) return;
         foreach (var f in ListTopLevelFiles(DataFolder).Where(PluginNames.IsPlugin))
-            _pluginPaths.TryAdd(f, System.IO.Path.Combine(DataFolder, f));
+            if (!_pluginPaths.ContainsKey(f) && (Scanning.OriginalSources.IsGamePlugin(f) || isMods?.Invoke(f) != true))
+                _pluginPaths[f] = System.IO.Path.Combine(DataFolder, f);
+    }
+
+    /// <summary>
+    /// The file in Data is the mod's own: run from Mod Organizer, NAM sees in Data the files of every mod that's on in the
+    /// profile Mod Organizer is on, which can be off in this one. The same size and time: it's the same file.
+    /// </summary>
+    private static bool IsModsFile(string inData, string inMod)
+    {
+        try
+        {
+            var (data, mod) = (new FileInfo(inData), new FileInfo(inMod));
+            return data.Exists && mod.Exists && data.Length == mod.Length && data.LastWriteTimeUtc == mod.LastWriteTimeUtc;
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { Core.Logging.NamLog.Failed(failure); return false; }
     }
 
     private static List<ModKey> BuildLoadOrder(string gameFolder, List<(string Plugin, bool Active)> plugins)

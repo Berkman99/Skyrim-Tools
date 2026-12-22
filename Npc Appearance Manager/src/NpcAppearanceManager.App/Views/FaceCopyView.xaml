@@ -40,7 +40,7 @@
                               views:NoArrowKeys.Enabled="True" />
                     <views:SearchDropdown Grid.Column="2" ItemsSource="{Binding TargetRaceFilters}" SelectedItem="{Binding Chooser.RaceFilter}" ToolTip="{t:T 'Copy faces / Only show NPCs of this race… (tooltip)'}" />
                 </Grid>
-                <CheckBox Content="{t:T 'Copy faces / Show NPCs with only one face'}" IsChecked="{Binding Chooser.ShowSingleLook}" Margin="0,6,0,0" />
+                <CheckBox Content="{t:T 'Copy faces / Hide NPCs with single face'}" IsChecked="{Binding Chooser.HideSingleLook}" Margin="0,6,0,0" />
                 <CheckBox Content="{t:T 'Copy faces / Show generic NPCs'}" IsChecked="{Binding Chooser.ShowGenericNpcs}" Margin="0,6,0,0"
                           ToolTip="{t:T 'Copy faces / Off: only named characters. On: also… (tooltip)'}" />
                     <CheckBox Content="{t:T 'Copy faces / Show picks only'}" IsChecked="{Binding Chooser.ShowPicksOnly}" Margin="0,6,0,0" ToolTip="{t:T 'Copy faces / Only list NPCs whose face you… (tooltip)'}" />
@@ -111,11 +111,12 @@
                               views:NoArrowKeys.Enabled="True" />
                     <views:SearchDropdown Grid.Column="2" ItemsSource="{Binding SourceRaceFilters}" SelectedItem="{Binding SourceRaceFilter}" ToolTip="{t:T 'Copy faces / Only show NPCs of this race… (tooltip) 2'}" />
                 </Grid>
-                <CheckBox Content="{t:T 'Copy faces / Show NPCs with only one face 2'}" IsChecked="{Binding SourceShowSingleLook}" Margin="0,6,0,0" />
+                <CheckBox Content="{t:T 'Copy faces / Hide NPCs with single face 2'}" IsChecked="{Binding SourceHideSingleLook}" Margin="0,6,0,0" />
                 <CheckBox Content="{t:T 'Copy faces / Show generic NPCs 2'}" IsChecked="{Binding SourceShowGenericNpcs}" Margin="0,6,0,0"
                           ToolTip="{t:T 'Copy faces / Off: only named characters. On: also… (tooltip) 2'}" />
                     <CheckBox Content="{t:T 'Copy faces / Show picks only 2'}" IsChecked="{Binding SourceShowPicksOnly}" Margin="0,6,0,0" ToolTip="{t:T 'Copy faces / Only list NPCs whose face you… (tooltip) 2'}" />
                     <CheckBox Content="{t:T 'Copy faces / Hide picked 2'}" IsChecked="{Binding SourceHidePicked}" Margin="0,6,0,0" ToolTip="{t:T 'Copy faces / Hide NPCs that have an amber… (tooltip) 2'}" />
+                    <CheckBox Content="{t:T 'Copy faces / Hide used'}" IsChecked="{Binding SourceHideUsed}" Margin="0,6,0,0" ToolTip="{t:T 'Copy faces / Hide used (tooltip)'}" />
                 </StackPanel>
                 <ListBox x:Name="SourceList" ItemsSource="{Binding SourceView}" SelectedItem="{Binding Source}" SelectionMode="Extended" views:ScrollMemory.Offset="{Binding SourceScroll}" SelectionChanged="ShowSelected" BorderBrush="{StaticResource BorderBrush}"
                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -199,7 +200,7 @@
                                                   Visibility="{Binding CanBeFavorite, Converter={StaticResource BoolToVisibility}}" />
                                         <MenuItem Header="{t:T 'Copy faces / Link a mugshot folder to this…'}" Command="{Binding LinkMugshotFolderCommand}" />
                                         <MenuItem Header="{t:T 'Copy faces / Open the mod s page'}" Command="{Binding OpenModPageCommand}"
-                                                  Visibility="{Binding IsOnline, Converter={StaticResource BoolToVisibility}}" />
+                                                  Visibility="{Binding HasModPage, Converter={StaticResource BoolToVisibility}}" />
                                     </ContextMenu>
                                 </Border.ContextMenu>
                                 <StackPanel>
@@ -222,6 +223,10 @@
                                 <DataTrigger Binding="{Binding IsNotInstalled}" Value="True">
                                     <Setter TargetName="CaptionText" Property="Foreground" Value="{StaticResource WarningBrush}" />
                                     <Setter TargetName="Card" Property="ToolTip" Value="{Binding ToolTip}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Border}" Value="GameShown">
+                                    <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource GameShownBrush}" />
+                                    <Setter TargetName="Card" Property="BorderThickness" Value="3" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                     <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentBrush}" />

@@ -109,7 +109,8 @@ public static class NpcScanner
 
         // SkyPatcher's lines, read in its order across all mods; group rules match the game's NPCs as their plugins leave them
         // (the plugin loading last that has an NPC, a race), read only when a face mod has a group rule giving looks.
-        var summaries = mods.ToDictionary(m => m.Mod.Path, StringComparer.OrdinalIgnoreCase);
+        // Only mods with a folder of their own have them: without a mod manager every face mod is in the one Data folder.
+        var summaries = mods.Where(m => !m.Mod.IsGameDataFolder).ToDictionary(m => m.Mod.Path, StringComparer.OrdinalIgnoreCase);
         Dictionary<FormKey, SkyPatcher.RaceFacts>? raceFacts = null;
         var game = new SkyPatcher.Game
         {
@@ -277,6 +278,8 @@ public static class NpcScanner
                             faceFiles = new FaceFiles { NifArchive = faceFiles.NifArchive, DdsArchive = faceFiles.DdsArchive };
                         }
                     }
+                    // Its own NPC's: not one of "Loose faces in Data" too.
+                    else if (mod.Mod.IsGameDataFolder && faceFiles.NifLoosePath != null) looseClaimed.Add(key);
                     if (!claimed.Add(key)) continue; // an earlier (winning) plugin of this mod already supplied it
 
                     if (IsTemplatedForLooks(npc))

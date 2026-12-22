@@ -1073,6 +1073,16 @@ public static class PicksWriter
         return HolderOf(setup, cache, faceMod, dataPath) is { } holder ? holder.Name + (holder.IsEnabled ? "" : " (off)") : null;
     }
 
+    /// <summary>The mods that are on whose loose copies of these files the game uses: for each file, the highest priority one that has it.</summary>
+    public static IReadOnlyList<ModFolder> LooseWinners(GameSetup setup, IEnumerable<string> dataPaths)
+    {
+        var index = ModFileIndex.For(setup);
+        var on = setup.Mods.Where(m => !m.IsGameDataFolder).GroupBy(m => m.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        return dataPaths.Where(p => !Path.IsPathRooted(p)).Select(NifTextures.NormalizeDataPath).Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(p => index.FoldersWith(Path.GetDirectoryName(p) ?? "").Where(f => on.ContainsKey(f) && index.HasFile(f, p)).Select(f => on[f]).MaxBy(m => m.Priority))
+            .OfType<ModFolder>().Distinct().ToList();
+    }
+
     /// <summary>The mods <see cref="HolderOf"/> gives for the files a face mesh names, each once.</summary>
     public static IReadOnlyList<ModFolder> HoldersOf(GameSetup setup, PluginCache cache, ModFolder faceMod, IEnumerable<string> dataPaths) =>
         faceMod.IsGameDataFolder ? []

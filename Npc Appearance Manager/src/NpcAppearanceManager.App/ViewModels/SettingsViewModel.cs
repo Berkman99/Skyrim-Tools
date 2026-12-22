@@ -287,9 +287,10 @@ public partial class SettingsViewModel : ObservableObject
 
     private async Task ReloadIfChangedAsync()
     {
+        ShowMo2Problem();
         var s = _main.Settings;
         bool readable = _main.Manager == ModManager.Mo2
-            ? s.Mo2IniPath != null && File.Exists(s.Mo2IniPath)
+            ? Mo2Instance.FindIni(s.Mo2IniPath) != null
             : s.GameFolder == null || File.Exists(Path.Combine(s.GameFolder, "Data", "Skyrim.esm"));
         if (!readable || SetupChoice == _loadedWith || _main.BusyMessage != null) return;
         await _main.ReloadAsync();
@@ -302,7 +303,7 @@ public partial class SettingsViewModel : ObservableObject
         var s = _main.Settings;
         if (!LaunchedFromMo2)
         {
-            s.Mo2IniPath = string.IsNullOrWhiteSpace(Mo2IniPath) ? null : Mo2IniPath;
+            s.Mo2IniPath = string.IsNullOrWhiteSpace(Mo2IniPath) ? null : Mo2Instance.FindIni(Mo2IniPath) ?? Mo2IniPath;
             s.GameFolder = string.IsNullOrWhiteSpace(GameFolder) ? null : GameFolder;
         }
         s.UseFaceFinder = UseFaceFinder;
@@ -332,6 +333,7 @@ public partial class SettingsViewModel : ObservableObject
         Status = _main.SetupDescription;
         Manager = ManagerOptions.First(o => o.Kind == _main.Manager);
         _loadedWith = SetupChoice;
+        ShowMo2Problem();
         OnPropertyChanged(nameof(LaunchedFromMo2));
         OnPropertyChanged(nameof(HasSetup));
         OnPropertyChanged(nameof(SavedFilesLocation));
@@ -342,6 +344,15 @@ public partial class SettingsViewModel : ObservableObject
     {
         Persist();
         ReloadSoon();
+    }
+
+    /// <summary>"No ModOrganizer.ini found here..." under the MO2 instance box, when what's in it isn't an MO2 instance.</summary>
+    [ObservableProperty] private string? _mo2Problem;
+
+    private void ShowMo2Problem()
+    {
+        var wrong = _main.Manager == ModManager.Mo2 && !LaunchedFromMo2 && !string.IsNullOrWhiteSpace(Mo2IniPath) && Mo2Instance.FindIni(Mo2IniPath) == null;
+        LiveText.Set(this, "Mo2Problem", () => Mo2Problem = wrong ? NamText.Get("Settings / Not an MO2 instance") : null);
     }
 
     private void LoadProfiles()

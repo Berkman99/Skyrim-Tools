@@ -27,6 +27,14 @@ public sealed class Mo2Instance
             ? Directory.GetDirectories(ProfilesDirectory).Select(Path.GetFileName).OfType<string>().OrderBy(x => x).ToList()
             : [];
 
+    /// <summary>The ModOrganizer.ini that Settings' "MO2 instance" means: the file itself or the folder it's in (null: neither).</summary>
+    public static string? FindIni(string? entered)
+    {
+        if (entered?.Trim().Trim('"').Trim() is not { Length: > 0 } path) return null;
+        var ini = Directory.Exists(path) ? Path.Combine(path, "ModOrganizer.ini") : path;
+        return Path.GetFileName(ini).Equals("ModOrganizer.ini", StringComparison.OrdinalIgnoreCase) && File.Exists(ini) ? ini : null;
+    }
+
     public static Mo2Instance Load(string iniPath, string? executableDirectory = null)
     {
         var ini = IniFile.Read(iniPath);

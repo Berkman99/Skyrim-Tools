@@ -499,7 +499,7 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <!-- A face tile's "In use" badge (bound to the tile): amber for a pick or a copy, teal for a "Use for its NPCs" mod's face. -->
+    <!-- A face tile's "In use" badge (bound to the tile): amber for a pick or a copy, teal for a "Use for its NPCs" mod's face, white for a copied one its own NPC has in game. -->
     <Style x:Key="InUseBadge" TargetType="ContentControl">
         <Setter Property="HorizontalAlignment" Value="Left" />
         <Setter Property="VerticalAlignment" Value="Top" />
@@ -520,6 +520,10 @@
         <Style.Triggers>
             <DataTrigger Binding="{Binding InUse}" Value="None">
                 <Setter Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding InUse}" Value="GameShown">
+                <Setter Property="Background" Value="{StaticResource GameShownBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource WindowBrush}" />
             </DataTrigger>
             <DataTrigger Binding="{Binding InUse}" Value="UseMod">
                 <Setter Property="Background" Value="{StaticResource TealBrush}" />
