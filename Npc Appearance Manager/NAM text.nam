@@ -133,6 +133,15 @@ Hide face mods that only have face files, no plugin
 Click to switch: as the game shows, use for its NPCs, don't use for its NPCs
 
 
+[Right-click a face or a mod]
+
+# Link a mugshot folder
+Link a mugshot folder...
+
+# Open the mod's page
+Open mod page
+
+
 [Rest of the page]
 
 # Mugshot size slider
@@ -182,31 +191,40 @@ Only show NPCs of this race (type to search)
 Hide single face NPCs
 
 # Tick box: generic NPCs
-Show generic NPCs
+Show generic
 
 # Hover text of the generic NPCs tick box
 Off: only named characters. On: also bandits, guards and other generic NPCs.
 
-# Tick box: only picked NPCs
-Show only picked
+# Dropdown of the three tick boxes below, all ticked
+All NPCs
 
-# Hover text of the only picked NPCs tick box
-Only list NPCs that have an amber or teal face
+# Tick box: picked NPCs
+<amber>Picked</amber>
 
-# Tick box: hide picked NPCs
-Hide picked
+# Hover text of the picked NPCs tick box
+List NPCs whose face you picked
 
-# Hover text of the hide picked NPCs tick box
-Hide NPCs that have an amber or teal face
+# Tick box: NPCs of Use for its NPCs mods
+<teal>Use for its NPCs</teal>
+
+# Hover text of that tick box, NPCs of Use for its NPCs mods
+List NPCs that get their face from a Use for its NPCs mod
+
+# Tick box: every other NPC
+Everyone else
+
+# Hover text of the every other NPC tick box
+List every other NPC
 
 
 [Choices in the filter lists]
 
 # Face source list: everything
-All NPCs
+All Sources
 
 # Gender list: everything
-All genders
+All Genders
 
 # Gender list: male
 Male
@@ -215,7 +233,7 @@ Male
 Female
 
 # Race list: everything
-All races
+All Races
 
 
 [List of NPCs]
@@ -374,6 +392,21 @@ Used for {npc} (Use this mod for all its NPCs)
 {npc} has this face in game
 
 
+[FaceFinder tag on a mugshot]
+
+# The tag
+FF
+
+# Hover text: FaceFinder's mugshot shows
+FaceFinder mugshot. Click to use your renderer for this mod.
+
+# Hover text: turned off for the mod
+FaceFinder is off for this mod. Click to use its mugshots again.
+
+# Hover text: only a label
+FaceFinder mugshot
+
+
 [Right-click a face]
 
 # Add to favorites
@@ -382,17 +415,20 @@ Add to favorites
 # Take off favorites
 Remove from favorites
 
+# Hide the mod's faces
+Hide
+
 # Use the mod for all its NPCs
-Use this mod for all its NPCs
+<teal>Use for its NPCs</teal>
 
 # Don't use the mod for all its NPCs
-Don't use this mod for all its NPCs
+<red>Don't use for its NPCs</red>
 
 # Link a mugshot folder
-Link a mugshot folder to this mod...
+Link a mugshot folder...
 
 # Open the mod's page
-Open the mod's page
+Open mod page
 
 
 [Bottom of the page]
@@ -483,22 +519,31 @@ Only show NPCs of this race (type to search)
 Hide single face NPCs
 
 # Tick box: generic NPCs
-Show generic NPCs
+Show generic
 
 # Hover text of the generic NPCs tick box
 Off: only named characters. On: also bandits, guards and other generic NPCs.
 
-# Tick box: only picked NPCs
-Show only picked
+# Dropdown of the three tick boxes below, all ticked
+All NPCs
 
-# Hover text of the only picked NPCs tick box
-Only list NPCs that have an amber or teal face
+# Tick box: picked NPCs
+<amber>Picked</amber>
 
-# Tick box: hide picked NPCs
-Hide picked
+# Hover text of the picked NPCs tick box
+List NPCs whose face you picked
 
-# Hover text of the hide picked NPCs tick box
-Hide NPCs that have an amber or teal face
+# Tick box: NPCs of Use for its NPCs mods
+<teal>Use for its NPCs</teal>
+
+# Hover text of that tick box, NPCs of Use for its NPCs mods
+List NPCs that get their face from a Use for its NPCs mod
+
+# Tick box: every other NPC
+Everyone else
+
+# Hover text of the every other NPC tick box
+List every other NPC
 
 
 [NPC 2]
@@ -528,25 +573,34 @@ Only show NPCs of this race (type to search)
 Hide single face NPCs
 
 # Tick box: generic NPCs
-Show generic NPCs
+Show generic
 
 # Hover text of the generic NPCs tick box
 Off: only named characters. On: also bandits, guards and other generic NPCs.
 
-# Tick box: only picked NPCs
-Show only picked
+# Dropdown of the three tick boxes below, all ticked
+All NPCs
 
-# Hover text of the only picked NPCs tick box
-Only list NPCs that have an amber or teal face
+# Tick box: picked NPCs
+<amber>Picked</amber>
 
-# Tick box: hide picked NPCs
-Hide picked
+# Hover text of the picked NPCs tick box
+List NPCs whose face you picked
 
-# Hover text of the hide picked NPCs tick box
-Hide NPCs that have an amber or teal face
+# Tick box: NPCs of Use for its NPCs mods
+<teal>Use for its NPCs</teal>
+
+# Hover text of that tick box, NPCs of Use for its NPCs mods
+List NPCs that get their face from a Use for its NPCs mod
+
+# Tick box: every other NPC
+Everyone else
+
+# Hover text of the every other NPC tick box
+List every other NPC
 
 # Tick box: hide used NPCs
-Hide used
+Hide In-use
 
 # Hover text of the hide used NPCs tick box
 Hide NPCs whose faces are all in use, counting the face they have in game
@@ -563,11 +617,14 @@ Mugshot size
 
 [Right-click a face]
 
+# Hide the mod's faces
+Hide
+
 # Link a mugshot folder
-Link a mugshot folder to this mod...
+Link a mugshot folder...
 
 # Open the mod's page
-Open the mod's page
+Open mod page
 
 
 [Bottom of the page]
@@ -659,6 +716,36 @@ I've installed it
 You copied this mod into Data: these NPCs use the face that's in Data now
 
 
+[Faces not used]
+
+# The line, when it's 1
+<yellow>1 face not used</yellow>
+
+# The line
+<yellow>{count} faces not used</yellow>
+
+# Hover text of the line
+When you last saved. These NPCs keep the look they have in game.
+
+# Reason: a dependency
+Missing or wrong dependency: {plugin}
+
+# Reason: the face mesh
+its face mesh couldn't be read
+
+# Reason: the NPC's record
+its record isn't in the game
+
+# Reason: the face mod's plugin
+{plugin} isn't readable
+
+# Reason: the original's record
+its original record isn't readable
+
+# Under a dependency: the mod that needs it, and its NPCs
+Needed by {mod} for {npcs}
+
+
 [Bottom of the page]
 
 # Back button
@@ -722,6 +809,9 @@ Saving failed:
 # Heading
 Settings
 
+# Tick box: hide page descriptions
+Hide page descriptions
+
 
 [Setup]
 
@@ -767,10 +857,10 @@ Automatic ({profile})
 # First choice when NAM can't tell which one is active
 Automatic
 
-# Picks profile list
-Picks profile
+# NAM profile list
+NAM profile
 
-# Picks profile list: first choice
+# NAM profile list: first choice
 Default
 
 # New button
@@ -782,17 +872,17 @@ Rename...
 # Delete button
 Delete
 
-# Explanation of picks profiles with MO2
-<gray>Your picks, copied faces, names and Use / Don't use mods. Each profile remembers its own.</gray>
+# Explanation of NAM profiles with MO2 (hover text of the list)
+<gray>Picks, Copied faces, Names and Use/Don't use mods.</gray>
 
-# Explanation of picks profiles with Vortex
+# Explanation of NAM profiles with Vortex (hover text of the list)
 <gray>Your picks, copied faces, names and Use / Don't use mods. Each Vortex profile remembers its own.</gray>
 
-# Explanation of picks profiles without a mod manager
+# Explanation of NAM profiles without a mod manager (hover text of the list)
 <gray>Your picks, copied faces, names and Use / Don't use mods.</gray>
 
-# Pop-up: delete a picks profile
-Delete the picks profile "{name}"? Its picks, copied faces, names, favorites and Use / Don't use mods will be gone.
+# Pop-up: delete a NAM profile
+Delete the NAM profile "{name}"? Its picks, copied faces, names, favorites, Use / Don't use mods and settings will be gone.
 
 # Skyrim folder box
 Skyrim game folder
@@ -807,13 +897,13 @@ Only needed when NAM can't find Skyrim by itself. With Mod Organizer, its own ga
 Browse...
 
 
-[New and Rename picks profile]
+[New and Rename NAM profile]
 
 # Title of the new window
-New picks profile
+New NAM profile
 
 # Title of the rename window
-Rename picks profile
+Rename NAM profile
 
 # Name box when empty
 <gray>Name</gray>
@@ -837,7 +927,7 @@ Cancel
 <yellow>Give it a name.</yellow>
 
 # Problem: name taken
-<yellow>You already have a picks profile with that name.</yellow>
+<yellow>You already have a NAM profile with that name.</yellow>
 
 
 [Line with your setup]
@@ -897,10 +987,16 @@ Cancel
 <gray>Couldn't read your setup: {error}</gray>
 
 
-[Location of saved files]
+[Folders]
 
 # Heading
-Location of saved files
+Folders
+
+
+[Location of saved files]
+
+# Name of the row
+Saved files
 
 # Explanation
 <gray>Your settings, picks, mugshot cache and NAM.log.</gray>
@@ -911,11 +1007,14 @@ Open
 # Change button
 Change...
 
+# Reset button
+Reset
+
 # Pop-up: move them back
 Move NAM's saved files ({size}) back to {folder}? NAM starts again when it's done.
 
 # Title of the window to pick a folder
-Pick an empty folder for NAM's saved files
+Pick a folder for NAM's saved files
 
 # Pop-up: move them
 Move NAM's saved files ({size}) to {folder}? NAM starts again when it's done.
@@ -932,8 +1031,11 @@ Starting fresh...
 # Problem: folder inside the old one
 Pick a folder that isn't inside the current one (or around it). Nothing was moved.
 
+# Problem: folder in NAM's own mod
+NAM itself is in that folder, and updating NAM can delete everything in it. Pick another folder. Nothing was moved.
+
 # Problem: folder not empty
-That folder isn't empty. Pick an empty folder, or make a new one. Nothing was moved.
+There's already a {folder} folder with files in it there. Pick another folder. Nothing was moved.
 
 # Problem: no space
 Not enough free space on {drive}. NAM needs {needed} and {drive} has {free} free. Nothing was moved.
@@ -950,11 +1052,17 @@ Mugshots
 # Explanation
 <gray>Mugshots are loaded in this order: 1. Mugshots 2. FaceFinder 3. Renderer (Fallback).</gray>
 
+# Tick box: hide mods not installed
+Hide mods not installed
 
-[1 Your mugshots]
+# Hover text of the hide mods tick box
+Hides faces and mugshots from mods you don't have installed. A face you already picked stays until you pick another one.
 
-# Heading
-1  Your mugshots
+
+[Your mugshots]
+
+# Name of the row
+Your mugshots
 
 # Hover text of the folder
 Layout: Mod name\Plugin.esp\FormID.png
@@ -962,20 +1070,20 @@ Layout: Mod name\Plugin.esp\FormID.png
 # Explanation
 <gray>Put mugshots you already have in this folder, named after the mod.</gray>
 
-# Default folder button
-Use default folder
-
 # Open button
 Open
 
 # Change button
 Change...
 
+# Reset button
+Reset
+
 # Folder missing
 <yellow>Folder not found, using the default.</yellow>
 
 # Title of the window to pick a folder
-Pick an empty folder for your mugshots
+Pick a folder for your mugshots
 
 # Pop-up: move them
 Move your mugshots ({size}) to {folder}?
@@ -984,10 +1092,10 @@ Move your mugshots ({size}) to {folder}?
 Moving your mugshots...
 
 
-[2 FaceFinder]
+[FaceFinder]
 
 # Heading
-2  FaceFinder
+FaceFinder
 
 # Tick box: use FaceFinder
 Use FaceFinder <gray>(Recommended)</gray>
@@ -1017,12 +1125,6 @@ Remove downloaded mugshots
 # Hover text of the remove button
 Deletes the FaceFinder mugshots saved on this PC (asks first). Your own and rendered mugshots stay.
 
-# Tick box: hide mods not installed
-Hide mods not installed
-
-# Hover text of the hide mods tick box
-Hides FaceFinder faces from mods you don't have installed. A face you already picked stays until you pick another one.
-
 # Pop-up: nothing to remove
 No FaceFinder mugshots are saved on this PC.
 
@@ -1037,7 +1139,7 @@ Delete the {count} FaceFinder mugshots saved on this PC ({size} MB)?
 They're downloaded again when you open an NPC, and "Download all FaceFinder mugshots" is switched off. Your mugshots folder and rendered mugshots aren't touched.
 
 
-[2 FaceFinder, status lines]
+[FaceFinder, status lines]
 
 # Getting the list
 <gray>FaceFinder: getting the list of faces...</gray>
@@ -1070,10 +1172,10 @@ They're downloaded again when you open an NPC, and "Download all FaceFinder mugs
 <gray>({count} couldn't be downloaded)</gray>
 
 
-[3 Render missing]
+[Render missing]
 
 # Heading
-3  Render missing
+Render missing
 
 # Hover text of the renderer list
 Internal renderer needs a graphics card
@@ -1147,6 +1249,12 @@ Use own skin
 
 # Number of NPCs
 <gray>{count} NPCs</gray>
+
+# Hidden mods, title of the list
+Hidden mods
+
+# Button that shows a hidden mod's faces again
+Unhide
 
 
 [Windows to pick a file or folder]

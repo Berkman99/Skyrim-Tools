@@ -8,7 +8,10 @@
         <t:Words x:Name="Question" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,14" />
         <StackPanel Orientation="Horizontal">
             <Border Width="96" Height="96" CornerRadius="6" Background="{StaticResource PictureBackBrush}" ClipToBounds="True">
-                <Image x:Name="Face" Stretch="UniformToFill" />
+                <Grid>
+                    <Image x:Name="Face" Stretch="Uniform" />
+                    <t:FaceFinderCorner x:Name="FaceFinderPlace"><ContentControl Style="{StaticResource FaceFinderLabel}" /></t:FaceFinderCorner>
+                </Grid>
             </Border>
             <StackPanel VerticalAlignment="Center" Margin="14,0,0,0">
                 <TextBlock x:Name="FaceName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="360" />

@@ -43,6 +43,8 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(MugshotsFolderNote));
     }
 
+    /// <summary>"Hide page descriptions": the text on top of Pick mods, Pick faces and Copy faces.</summary>
+    [ObservableProperty] private bool _hidePageDescriptions;
     [ObservableProperty] private bool _useFaceFinder;
     [ObservableProperty] private bool _downloadAllFaceFinder;
     [ObservableProperty] private bool _hideNotInstalled;
@@ -143,7 +145,7 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnUseFaceFinderChanged(bool value)
     {
         Persist(picturesChanged: true);
-        if (!_refreshing) _main.Chooser?.RefreshNotInstalled(); // "Hide mods not installed" only counts with FaceFinder on
+        if (!_refreshing) _main.Chooser?.RefreshNotInstalled(); // its faces come or go
     }
 
     partial void OnDownloadAllFaceFinderChanged(bool value)
@@ -155,6 +157,13 @@ public partial class SettingsViewModel : ObservableObject
         else _main.StopDownloadAll(); // what's saved stays; "Remove downloaded mugshots" deletes it
     }
     partial void OnGeneratorChanged(GeneratorOption value) => Persist(generatorChanged: true, picturesChanged: true);
+
+    partial void OnHidePageDescriptionsChanged(bool value)
+    {
+        if (_refreshing) return;
+        _main.Settings.HidePageDescriptions = value;
+        _main.SaveSettings();
+    }
 
     partial void OnHideNotInstalledChanged(bool value)
     {
@@ -195,6 +204,26 @@ public partial class SettingsViewModel : ObservableObject
         _main.SaveSettings();
     }
 
+    /// <summary>"Hidden mods": the mods hidden with "Hide this mod's faces", each with an Unhide button (none: the list isn't there).</summary>
+    public ObservableCollection<HiddenModRow> HiddenMods { get; } = [];
+
+    public bool HasHiddenMods => HiddenMods.Count > 0;
+
+    internal static IEnumerable<string> InOrder(IEnumerable<string> mods) => mods.OrderBy(m => m, StringComparer.CurrentCultureIgnoreCase);
+
+    private void RefreshHiddenMods()
+    {
+        HiddenMods.Clear();
+        foreach (var mod in InOrder(_main.Selections.HiddenMods)) HiddenMods.Add(new HiddenModRow(mod, Unhide));
+        OnPropertyChanged(nameof(HasHiddenMods));
+    }
+
+    private void Unhide(string mod)
+    {
+        _main.Chooser?.UnhideMod(mod);
+        RefreshHiddenMods();
+    }
+
     partial void OnExcludeHeightChanged(bool value)
     {
         if (_refreshing) return;
@@ -205,13 +234,12 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnProfileChanged(ProfileOption? value)
     {
         if (_refreshing || value == null || _main.FixedProfileKey is not { } key) return;
-        if (value.Id == null) _main.Settings.FixedProfiles.Remove(key);
-        else _main.Settings.FixedProfiles[key] = value.Id;
+        _main.Settings.SetFixedProfile(key, value.Id);
         _main.SaveSettings();
         // The profile NAM shows already: nothing to read again.
-        if (_main.Setup is { } setup && string.Equals(value.Id == null ? _main.ActiveProfile : value.Label, setup.ProfileName, StringComparison.OrdinalIgnoreCase))
+        if (_main.ShowsChosenProfile())
         {
-            _loadedWith = SetupChoice;
+            _main.TriedSetup();
             _main.WatchAgain();
         }
         else ReloadSoon();
@@ -234,7 +262,7 @@ public partial class SettingsViewModel : ObservableObject
         {
             Id = Guid.NewGuid().ToString("N")[..8],
             Name = window.PickedName,
-            Picks = window.CopiesCurrent ? PicksProfiles.Copy(picks) : new ProfileSelections { OldModPicksCleared = true },
+            Picks = window.CopiesCurrent ? PicksProfiles.Copy(picks) : new ProfileSelections { OldModPicksCleared = true, SavedView = picks.View.Sizes() },
         };
         _main.Settings.PicksProfiles.Add(profile);
         await _main.UsePicksProfileAsync(profile.Id);
@@ -280,7 +308,6 @@ public partial class SettingsViewModel : ObservableObject
     // Changing the mod manager, MO2 instance or profile, or game folder reloads everything by itself: shortly after
     // the last change (typing a path changes it on every key), once what's set can actually be read.
     private readonly System.Windows.Threading.DispatcherTimer _reloadTimer;
-    private string? _loadedWith;
 
     private void ReloadSoon()
     {
@@ -289,19 +316,18 @@ public partial class SettingsViewModel : ObservableObject
         _reloadTimer.Start();
     }
 
-    private string SetupChoice => $"{_main.Manager}|{_main.Settings.Mo2IniPath}|{(_main.FixedProfileKey is { } key ? _main.Settings.FixedProfiles.GetValueOrDefault(key) : null)}|{_main.Settings.GameFolder}";
-
     private async Task ReloadIfChangedAsync()
     {
         ShowMo2Problem();
+        if (_main.BusyMessage != null && !_main.SetupIsTried) { ReloadSoon(); return; } // read once what's under way is done
         var s = _main.Settings;
+        // Opened from MO2, that MO2 is the one that's read, whatever the instance box last saved.
         bool readable = _main.Manager == ModManager.Mo2
-            ? Mo2Instance.FindIni(s.Mo2IniPath) != null
+            ? LaunchedFromMo2 || Mo2Instance.FindIni(s.Mo2IniPath) != null
             : s.GameFolder == null || File.Exists(Path.Combine(s.GameFolder, "Data", "Skyrim.esm"));
         // Mod Organizer chosen and its box empty: nothing of the old choice stays loaded, and the top says what's missing.
         var nothingSet = _main.Manager == ModManager.Mo2 && string.IsNullOrWhiteSpace(s.Mo2IniPath) && _main.Setup is not { IsMo2: true };
-        var why = SetupChoice == _loadedWith ? "it's what's loaded already"
-            : _main.BusyMessage != null ? $"NAM is busy (\"{_main.BusyMessage}\")"
+        var why = _main.SetupIsTried ? "it's what's loaded already"
             : readable || nothingSet ? null
             : _main.Manager == ModManager.Mo2 ? $"no ModOrganizer.ini at the MO2 instance \"{s.Mo2IniPath}\"" : $"no Data\\Skyrim.esm in the game folder \"{s.GameFolder}\"";
         if (why != null)
@@ -328,27 +354,38 @@ public partial class SettingsViewModel : ObservableObject
         if (generatorChanged && _main.Setup != null) _main.Mugshots.Generator = CreateGenerator(_main.Setup);
         ShowRendererProblem();
         if (picturesChanged) _main.Chooser?.RestartPictures();
-        if (UseFaceFinder && _main.Catalog == null && _main.Chooser != null) _main.StartFaceFinder();
-        if (!UseFaceFinder) _main.StopDownloadAll();
+        _main.FollowFaceFinder();
     }
+
+    /// <summary>Where the picks profile in use keeps this page's lists. The page's own scrollbar is every profile's, so picking one doesn't move the page.</summary>
+    public Views.ViewMemory Memory { get; private set; } = new(new ViewState(), () => { });
+    public Views.ViewMemory SharedMemory => Views.ViewMemory.Shared!;
+    private ProfileSelections? _memoryOf;
 
     private void RefreshCore()
     {
         var s = _main.Settings;
+        if (_memoryOf != _main.Selections)
+        {
+            _memoryOf = _main.Selections;
+            Memory = _main.MemoryOf(_memoryOf);
+            OnPropertyChanged(nameof(Memory));
+        }
         Mo2IniPath = _main.Setup?.Mo2?.IniPath ?? s.Mo2IniPath;
         GameFolder = s.GameFolder;
+        HidePageDescriptions = s.HidePageDescriptions;
         UseFaceFinder = s.UseFaceFinder;
         DownloadAllFaceFinder = s.DownloadAllFaceFinder;
         HideNotInstalled = s.HideNotInstalled;
         RenderAllNpcs = s.RenderAllNpcs;
         RefreshOwnSkinMods();
+        RefreshHiddenMods();
         ExcludeHeight = s.ExcludeHeight;
         Generator = GeneratorOptions.First(g => g.Kind == s.Generator);
         ShowRendererProblem();
         LoadProfiles();
         Status = _main.SetupDescription;
         Manager = ManagerOptions.First(o => o.Kind == _main.Manager);
-        _loadedWith = SetupChoice;
         ShowMo2Problem();
         OnPropertyChanged(nameof(LaunchedFromMo2));
         OnPropertyChanged(nameof(HasSetup));
@@ -378,7 +415,7 @@ public partial class SettingsViewModel : ObservableObject
             ? NamText.Get("Settings · Setup / Profile: automatic", ("profile", active)) : NamText.Get("Settings · Setup / Profile: automatic, not known")));
         foreach (var name in _main.Setup?.Mo2?.ListProfiles() ?? []) Profiles.Add(new(name, () => name));
         foreach (var profile in _main.VortexProfiles) Profiles.Add(new(profile.Id, () => profile.Name));
-        var chosen = _main.FixedProfileKey is { } key ? _main.Settings.FixedProfiles.GetValueOrDefault(key) : null;
+        var chosen = _main.FixedProfileKey is { } key ? _main.Settings.FixedProfile(key) : null;
         Profile = Profiles.FirstOrDefault(p => string.Equals(p.Id, chosen, StringComparison.OrdinalIgnoreCase)) ?? Profiles[0];
 
         PicksProfileOptions.Clear();
@@ -476,7 +513,9 @@ public partial class SettingsViewModel : ObservableObject
     {
         var d = new OpenFolderDialog { Title = ColorText.Plain(NamText.Get("Settings · pop-ups / Pick mugshots folder (window title)")) };
         if (d.ShowDialog() != true) return;
-        await MoveMugshotsAsync(d.FolderName);
+        var from = _main.Settings.EffectiveMugshotsFolder;
+        var to = StorageLocation.TargetIn(d.FolderName, StorageLocation.MugshotsFolderName, from, StorageLocation.Current);
+        if (!StorageLocation.IsSame(from, to)) await MoveMugshotsAsync(to); // else they're there already
     }
 
     [RelayCommand]
@@ -516,11 +555,13 @@ public partial class SettingsViewModel : ObservableObject
     {
         var d = new OpenFolderDialog { Title = ColorText.Plain(NamText.Get("Settings · pop-ups / Pick saved files folder (window title)")) };
         if (d.ShowDialog() != true) return;
+        var to = StorageLocation.TargetIn(d.FolderName, StorageLocation.FolderName, StorageLocation.Current, _main.Settings.EffectiveMugshotsFolder);
+        if (StorageLocation.IsSame(StorageLocation.Current, to)) return; // they're there already
         var size = StorageLocation.Size(await Task.Run(() => StorageLocation.SizeOf(StorageLocation.Current)));
         var answer = Views.Message.Show(System.Windows.Application.Current.MainWindow!,
-            NamText.Get("Settings · pop-ups / Move saved files", ("size", size), ("folder", d.FolderName)),
+            NamText.Get("Settings · pop-ups / Move saved files", ("size", size), ("folder", to)),
             AppSettings.AppName, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
-        if (answer == System.Windows.MessageBoxResult.Yes) await _main.MoveSavedFilesAsync(d.FolderName);
+        if (answer == System.Windows.MessageBoxResult.Yes) await _main.MoveSavedFilesAsync(to);
     }
 }
 
@@ -535,6 +576,14 @@ public sealed record ManagerOption(ModManager Kind, Func<string> Text)
 {
     public string Label => Text();
     public override string ToString() => Label;
+}
+
+/// <summary>A mod in Settings' "Hidden mods" list.</summary>
+public partial class HiddenModRow(string mod, Action<string> unhide)
+{
+    public string Mod { get; } = mod;
+
+    [RelayCommand] private void Unhide() => unhide(Mod);
 }
 
 /// <summary>A face mod in Settings' "Use own skin" list: its name, how many of your NPCs it's for, and your tick.</summary>

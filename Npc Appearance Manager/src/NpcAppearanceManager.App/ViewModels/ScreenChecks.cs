@@ -16,7 +16,7 @@ namespace NpcAppearanceManager.App.ViewModels;
 internal sealed partial class ScreenChecks
 {
     internal sealed record Ticks(string Search, string Mod, string Gender, string Race, bool HideSingle, bool HideDisabled, bool ShowGeneric,
-        bool PicksOnly, bool HidePicked, bool HideUsed = false, bool Copies = false, bool Sources = false);
+        bool ShowPicked, bool ShowUseMod, bool ShowOthers, bool HideUsed = false, bool Copies = false, bool Sources = false);
 
     internal sealed record NpcList(string Name, HashSet<NpcRowViewModel> Shown, NpcRowViewModel? Selected, Ticks Ticks);
 
@@ -54,7 +54,7 @@ internal sealed partial class ScreenChecks
         (string, bool, Func<int, string>)? count = null;
         (NpcRowViewModel, IReadOnlyList<(string, TileBorder)>)? open = null;
         List<string>? summary = null;
-        var own = new Ticks(c.SearchText, c.ModFilter, c.GenderFilter, c.RaceFilter, c.HideSingleLook, c.HideDisabled, c.ShowGenericNpcs, c.ShowPicksOnly, c.HidePicked);
+        var own = new Ticks(c.SearchText, c.ModFilter, c.GenderFilter, c.RaceFilter, c.HideSingleLook, c.HideDisabled, c.ShowGenericNpcs, c.ShowPicked, c.ShowUseMod, c.ShowOthers);
         if (main.CurrentStep == Page.Npcs)
         {
             lists.Add(new("Pick faces", Seen(c.View), c.SelectedNpc, own));
@@ -65,7 +65,7 @@ internal sealed partial class ScreenChecks
         {
             lists.Add(new("Copy faces, NPC 1", Seen(f.TargetView), f.Target, own with { Copies = true }));
             lists.Add(new("Copy faces, NPC 2", Seen(f.SourceView), f.Source, new(f.SourceSearch, f.SourceModFilter, f.SourceGenderFilter, f.SourceRaceFilter,
-                f.SourceHideSingleLook, f.SourceHideDisabled, f.SourceShowGenericNpcs, f.SourceShowPicksOnly, f.SourceHidePicked, f.SourceHideUsed, Copies: true, Sources: true)));
+                f.SourceHideSingleLook, f.SourceHideDisabled, f.SourceShowGenericNpcs, f.SourceShowPicked, f.SourceShowUseMod, f.SourceShowOthers, f.SourceHideUsed, Copies: true, Sources: true)));
             count = (f.Summary, true, FaceCopyViewModel.SummaryText);
         }
         else if (main.CurrentStep == Page.Build && main.Build is { } b)
@@ -191,9 +191,9 @@ internal sealed partial class ScreenChecks
         if (e.OnlyToCopy && !t.Sources && !e.FromDisabledMod && !e.NotInstalled) return "it isn't in the game";
         if (t.HideDisabled && e.FromDisabledMod) return "Hide disabled is on and its mod is off";
         if (!t.ShowGeneric && !e.IsNamed) return "it's a generic NPC";
-        var isSet = x.Pick != null || x.UseMod != null || t.Copies && x.Copy != null;
-        if (t.PicksOnly && !isSet) return "Show only picked is on and it has nothing set";
-        if (t.HidePicked && isSet) return $"Hide picked is on and it has {x.Says}";
+        var amber = x.Pick != null || t.Copies && x.Copy != null;
+        var teal = !amber && x.UseMod != null;
+        if (!(amber ? t.ShowPicked : teal ? t.ShowUseMod : t.ShowOthers)) return $"{(amber ? "Picked" : teal ? "Use for its NPCs" : "Everyone else")} is off and it has {x.Says}";
         if (t.Gender == NpcChooserViewModel.MaleFilter && e.IsFemale || t.Gender == NpcChooserViewModel.FemaleFilter && !e.IsFemale) return $"the gender filter is on {t.Gender}";
         if (t.Race != NpcChooserViewModel.AllRacesFilter && !string.Equals(e.Race, t.Race, StringComparison.CurrentCultureIgnoreCase)) return $"the race filter is on {t.Race}, it's {e.Race ?? "no race"}";
         if (t.Mod != NpcChooserViewModel.AllModsFilter && e.Looks.All(l => l.ModName != t.Mod) && !string.Equals(e.OriginalName, t.Mod, StringComparison.OrdinalIgnoreCase)) return $"{t.Mod} has no face for it";
@@ -203,7 +203,7 @@ internal sealed partial class ScreenChecks
         var faces = e.Looks.Select(l => Same(row, l.ModName)).Concat(row.ShownOnline.Select(o => o.ChoiceKey)).ToList();
         if (e.NotInstalled) { if (row.OwnFaceOf?.Invoke(row) is { } own) faces.Add(own); }
         else if (e.Original != null || e.OriginalPicture != null) faces.Add("");
-        faces = faces.Distinct().ToList();
+        faces = faces.Distinct().Except(row.HiddenFaces()).ToList();
         return faces.Any(f => !used.ContainsKey((e.FormKey, f))) ? null
             : $"Hide used is on and none of its faces is free ({string.Join(", ", faces.Take(5).Select(f => $"{(f.Length == 0 ? "original" : f)} on {used[(e.FormKey, f)]}"))})";
     }
@@ -215,7 +215,7 @@ internal sealed partial class ScreenChecks
         var on = new List<string>();
         void Add(bool has, string what) { if (has) on.Add(what); }
         Add(t.HideSingle, "Hide NPCs with single face"); Add(t.HideDisabled, "Hide disabled"); Add(t.ShowGeneric, "generic NPCs shown");
-        Add(t.PicksOnly, "Show only picked"); Add(t.HidePicked, "Hide picked"); Add(t.HideUsed, "Hide used");
+        Add(!t.ShowPicked, "Picked off"); Add(!t.ShowUseMod, "Use for its NPCs off"); Add(!t.ShowOthers, "Everyone else off"); Add(t.HideUsed, "Hide used");
         Add(t.Gender != NpcChooserViewModel.AllGendersFilter, t.Gender); Add(t.Race != NpcChooserViewModel.AllRacesFilter, t.Race); Add(t.Mod != NpcChooserViewModel.AllModsFilter, t.Mod);
         Add(t.Search.Length > 0, $"search \"{t.Search}\"");
         return on.Count == 0 ? "no ticks" : "ticks: " + string.Join(", ", on);

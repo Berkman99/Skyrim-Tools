@@ -16,25 +16,34 @@ public partial class ModPickerView : UserControl
 
     public ModPickerView()
     {
+        // Before InitializeComponent: the page has its selection when its memory puts back the rest (see Remember.WhenBack).
+        Loaded += (_, _) => Attach();
+        Unloaded += (_, _) => Detach();
+        // Your mods were read again while this page is open: it's filled anew.
+        DataContextChanged += (_, _) => { if (IsLoaded) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.DataBind, Attach); };
         InitializeComponent();
-        Loaded += (_, _) =>
-        {
-            if (DataContext is not ModPickerViewModel vm) return;
-            _vm = vm;
-            vm.PropertyChanged += SelectedModChanged;
-            vm.SizeChanged += Refit;
-            vm.LoadOrder.CollectionChanged += LoadOrderChanged;
-            SyncModList();
-            SyncLoadOrder();
-        };
-        Unloaded += (_, _) =>
-        {
-            if (_vm == null) return;
-            _vm.PropertyChanged -= SelectedModChanged;
-            _vm.SizeChanged -= Refit;
-            _vm.LoadOrder.CollectionChanged -= LoadOrderChanged;
-            _vm = null;
-        };
+    }
+
+    private void Attach()
+    {
+        Detach();
+        if (!IsLoaded || DataContext is not ModPickerViewModel vm) return;
+        _vm = vm;
+        vm.PropertyChanged += SelectedModChanged;
+        vm.SizeChanged += Refit;
+        vm.LoadOrder.CollectionChanged += LoadOrderChanged;
+        SyncModList(scroll: false); // the list stays where you scrolled it
+        SyncLoadOrder();
+        Refit();
+    }
+
+    private void Detach()
+    {
+        if (_vm == null) return;
+        _vm.PropertyChanged -= SelectedModChanged;
+        _vm.SizeChanged -= Refit;
+        _vm.LoadOrder.CollectionChanged -= LoadOrderChanged;
+        _vm = null;
     }
 
     private void SelectedModChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -71,7 +80,7 @@ public partial class ModPickerView : UserControl
     private ModPickerViewModel? Vm => DataContext as ModPickerViewModel;
 
     /// <summary>The selected mod chosen elsewhere (a click in Loadorder): the face mod list selects it and scrolls to it, unless it's already one of the selected.</summary>
-    private void SyncModList()
+    private void SyncModList(bool scroll = true)
     {
         if (Vm is not { } vm || vm.SelectedMod is not { } mod) return;
         if (!ModList.SelectedItems.Contains(mod))
@@ -81,7 +90,7 @@ public partial class ModPickerView : UserControl
             finally { _syncing = false; }
             vm.SetSelectedMods(ModList.SelectedItems.OfType<ModItem>());
         }
-        ModList.ScrollIntoView(mod);
+        if (scroll) ModList.ScrollIntoView(mod);
     }
 
     /// <summary>
@@ -93,6 +102,7 @@ public partial class ModPickerView : UserControl
         if (_syncing || Vm is not { } vm) return;
         var selected = ModList.SelectedItems.OfType<ModItem>().ToList();
         vm.SetSelectedMods(selected);
+        if (Remember.IsSelecting) return; // the mods you had selected, put back
         var shown = e.AddedItems.OfType<ModItem>().LastOrDefault()
                     ?? (vm.SelectedMod != null && selected.Contains(vm.SelectedMod) ? vm.SelectedMod : selected.FirstOrDefault());
         if (shown == null || shown == vm.SelectedMod) return; // nothing selected because the list was filtered: the mod stays

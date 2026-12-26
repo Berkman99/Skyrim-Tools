@@ -36,49 +36,7 @@ public partial class SearchDropdown : UserControl
         Input.LostKeyboardFocus += (_, _) => { if (!DropPopup.IsKeyboardFocusWithin) Cancel(); };
         Input.TextChanged += TextTyped;
         Input.PreviewKeyDown += KeyPressed;
-        // The list stays open through the click that opened it; a click anywhere else in the window, or leaving the
-        // window, closes it (keeping the choice you had).
-        Loaded += (_, _) =>
-        {
-            if (Window.GetWindow(this) is not { } window || window == _window) return;
-            _window = window;
-            window.PreviewMouseDown += ClickedElsewhere;
-            window.Deactivated += WindowLeft;
-            window.LocationChanged += WindowLeft;
-        };
-        Unloaded += (_, _) =>
-        {
-            DropPopup.IsOpen = false;
-            if (_window == null) return;
-            _window.PreviewMouseDown -= ClickedElsewhere;
-            _window.Deactivated -= WindowLeft;
-            _window.LocationChanged -= WindowLeft;
-            _window = null;
-        };
-    }
-
-    private void WindowLeft(object? sender, EventArgs e)
-    {
-        if (DropPopup.IsOpen) Cancel();
-    }
-
-    private Window? _window;
-
-    private void ClickedElsewhere(object sender, MouseButtonEventArgs e)
-    {
-        if (!DropPopup.IsOpen || IsInside(e.OriginalSource as DependencyObject)) return;
-        Cancel();
-    }
-
-    /// <summary>
-    /// The element is part of this dropdown: its box, or its open list. The list sits in a window of its own, whose clicks
-    /// also reach NAM's window: it's found through the list's owner (the logical parent), not only the visual tree.
-    /// </summary>
-    private bool IsInside(DependencyObject? element)
-    {
-        for (var d = element; d != null; d = (d as FrameworkElement)?.Parent ?? (d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d)))
-            if (d == this || d == DropPopup) return true;
-        return false;
+        _ = new ClickElsewhere(this, () => DropPopup, Cancel); // keeping the choice you had
     }
 
     private void UseItems()

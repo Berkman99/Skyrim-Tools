@@ -15,8 +15,14 @@ namespace NAM::Record
     /// How NAM.log names an NPC ("0CAB2F:Skyrim.esm"); empty when it has no plugin.
     std::string Key(const RE::TESForm* a_npc);
 
+    /// Whether two of those name the same form, whatever the capitals ("0CAB2F:skyrim.esm").
+    bool Same(std::string_view a_key, std::string_view a_other);
+
     /// What NAM's last Save decided for this NPC and why ("own skin: ...", "body: ..."), as Save wrote it.
     std::vector<std::string> SaveDecisions(const RE::TESForm* a_npc);
+
+    /// The mod NAM's last Save took this NPC's face from; empty when Save wrote none.
+    std::string SaveFace(const RE::TESForm* a_npc);
 
     /// How NAM's last Save says this NPC's face is drawn: each hair shape's colour as its face mesh stores it, shape name
     /// (lower case) -> "R, G, B".
@@ -50,8 +56,8 @@ namespace NAM::Record
     void Unusual(std::string_view a_npc, std::string a_line);
     void Unusual(const RE::TESForm* a_npc, std::string a_line);
 
-    /// While one is alive on a thread, NAM is working on that NPC there: every line written to NAM.log on that thread also
-    /// joins the NPC's record (whatever part of NAM writes it, now or added later).
+    /// While one is alive on a thread, NAM is working on that NPC there: every line written to NAM.log on that thread is
+    /// about the NPC (whatever part of NAM writes it, now or added later): it waits in its record until the NPC is met.
     class Scope
     {
     public:
@@ -81,8 +87,9 @@ namespace NAM::Record
 
     /// In NAM.log, this NPC's record kept so far (since the game started, or since it was last written): whole when
     /// something unusual happened to it or you opened it in NAM, else one short line. Each different one once ("same as
-    /// before" after). a_when: "when it came into view"...
-    void Write(const RE::TESForm* a_npc, std::string_view a_when);
+    /// before" after). a_when: "when it came into view"... a_shared: what goes at the end of the short line. True when the
+    /// record is a whole one (now, or the same as before).
+    bool Write(const RE::TESForm* a_npc, std::string_view a_when, std::string_view a_shared = {});
 
     /// Reads NAM.log and the list of what NAM's last Save wrote, once, on a thread of their own (the game never waits
     /// for them). Call once NAM.log is open.

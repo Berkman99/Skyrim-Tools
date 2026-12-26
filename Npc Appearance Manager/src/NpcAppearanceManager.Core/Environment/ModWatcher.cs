@@ -88,7 +88,9 @@ public sealed class ModWatcher : IDisposable
 
     private void Note(string? path)
     {
-        if (path != null && _ignored.Any(f => path.StartsWith(f, StringComparison.OrdinalIgnoreCase))) return;
+        // The folder itself too: Windows reports it as changed each time a file in it comes, goes or gets another name, so
+        // NAM's own saving would count as a change to the mod it's in, and reading the mods again saves again.
+        if (path != null && _ignored.Any(f => (path + Path.DirectorySeparatorChar).StartsWith(f, StringComparison.OrdinalIgnoreCase))) return;
         lock (_lock)
         {
             _changed = true;

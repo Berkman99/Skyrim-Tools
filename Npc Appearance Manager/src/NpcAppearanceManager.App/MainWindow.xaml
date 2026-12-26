@@ -96,7 +96,7 @@
                 </Button.Template>
             </Button>
 
-            <Grid Width="{Binding FavoritesWidth}" UseLayoutRounding="True" SnapsToDevicePixels="True" Visibility="{Binding IsFavoritesOpen, Converter={StaticResource BoolToVisibility}}">
+            <Grid t:Remember.Page="Favorites" t:Remember.In="{Binding Favorites.Memory}" Width="{Binding FavoritesWidth}" UseLayoutRounding="True" SnapsToDevicePixels="True" Visibility="{Binding IsFavoritesOpen, Converter={StaticResource BoolToVisibility}}">
             <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,1,0,1"
                     CornerRadius="6,0,0,6">
                 <DockPanel Margin="14,12,8,12">
@@ -111,7 +111,7 @@
                         <t:Words Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,6,0"
                                    Text="{t:T 'Main window / No favorites yet. Right-click a face…'}"
                                    Visibility="{Binding Favorites.IsEmpty, Converter={StaticResource BoolToVisibility}}" />
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer x:Name="FavoritesList" VerticalScrollBarVisibility="Auto">
                             <ItemsControl ItemsSource="{Binding Favorites.Items}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
@@ -134,10 +134,11 @@
                                             <StackPanel>
                                                 <Border Height="144" CornerRadius="5,5,0,0" Background="{StaticResource PictureBackBrush}" ClipToBounds="True">
                                                     <Grid>
-                                                        <Image Source="{Binding Tile.Image}" Stretch="UniformToFill" />
+                                                        <Image Source="{Binding Tile.Image}" Stretch="Uniform" />
                                                         <t:Words Text="{Binding Tile.PictureStatus}" Style="{StaticResource Muted}" TextWrapping="Wrap" TextAlignment="Center" Margin="8" ToolTip="{Binding Tile.PictureStatusHover}" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                                    Visibility="{Binding Tile.PictureStatus, Converter={StaticResource NullToCollapsed}}" />
                                                         <ContentControl Style="{StaticResource InUseBadge}" DataContext="{Binding Tile}" />
+                                                        <t:FaceFinderCorner><ContentControl Style="{StaticResource FaceFinderLabel}" DataContext="{Binding Tile}" /></t:FaceFinderCorner>
                                                     </Grid>
                                                 </Border>
                                                 <t:Words Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="8,6,8,0" />

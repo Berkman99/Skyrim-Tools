@@ -1,11 +1,14 @@
 ﻿#include "PCH.h"
 
 #include "Files/Redirect.h"
+#include "Log/Crash.h"
 #include "Log/FileSink.h"
 #include "Log/Record.h"
 #include "Log/Trail.h"
+#include "Picks/KidBodies.h"
 #include "Picks/List.h"
 #include "Picks/Picks.h"
+#include "Picks/Skeletons.h"
 #include "Picks/Voices.h"
 
 namespace
@@ -86,6 +89,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
     // The last steps of a run that crashed go into NAM.log now; this run's steps are kept from here on.
     if (const auto file = LogFile()) {
         NAM::Trail::Start(file->parent_path());
+        NAM::Crash::Install(*file);
     }
     NAM::Picks::ListFolder();  // which list this modlist uses: everything below reads from it
     NAM::Record::Preload();
@@ -96,6 +100,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
     NAM::Files::Redirect::Install();
     SKSE::log::info("Hooking line sounds...");
     NAM::Voices::Install();
+    SKSE::log::info("Hooking skeletons...");
+    NAM::Skeletons::Install();
+    SKSE::log::info("Hooking kids' bodies...");
+    NAM::KidBodies::Install();
     SKSE::log::info("Reading the picks list...");
     NAM::Picks::Start();
     SKSE::log::info("Waiting for Skyrim to load its plugins.");

@@ -32,29 +32,6 @@ namespace NAM
     constexpr std::uint32_t kVersionPatch = NAM_VERSION_PATCH;
 
     /// Where NAM keeps its saved files (the picks list and NAM.log): AppData\Local\Npc Appearance Manager, or the folder
-    /// the note file location.txt there points to (Settings, "Location of saved files").
-    inline std::filesystem::path SavedFolder()
-    {
-        static const auto folder = []() -> std::filesystem::path {
-            std::filesystem::path base;
-            if (const auto* local = _wgetenv(L"LOCALAPPDATA")) {
-                base = std::filesystem::path(local) / L"Npc Appearance Manager";
-            }
-            try {
-                std::ifstream note(base / "location.txt", std::ios::binary);
-                std::string   line;
-                if (note && std::getline(note, line)) {
-                    while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) {
-                        line.pop_back();
-                    }
-                    if (!line.empty()) {
-                        return std::filesystem::path(std::u8string(line.begin(), line.end()));
-                    }
-                }
-            } catch (...) {
-            }
-            return base;
-        }();
-        return folder;
-    }
+    /// chosen in Settings, "Saved files" (the registry says which).
+    const std::filesystem::path& SavedFolder();
 }

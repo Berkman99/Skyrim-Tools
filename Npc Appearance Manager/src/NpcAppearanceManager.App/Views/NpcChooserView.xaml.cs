@@ -9,61 +9,56 @@ namespace NpcAppearanceManager.App.Views;
 public partial class NpcChooserView : UserControl
 {
     private NpcChooserViewModel? _vm;
-    private ListBox? _list;
     private bool _syncing;
 
     public NpcChooserView()
     {
+        // Before InitializeComponent: the page has its selection when its memory puts back the rest (see Remember.WhenBack).
+        Loaded += (_, _) => Attach();
+        Unloaded += (_, _) => Detach();
+        // Your mods were read again while this page is open: it's filled anew.
+        DataContextChanged += (_, _) => { if (IsLoaded) Dispatcher.BeginInvoke(DispatcherPriority.DataBind, Attach); };
         InitializeComponent();
-        // A click on the face that's already picked: the list goes to its NPC.
-        Loaded += (_, _) =>
-        {
-            if (DataContext is not NpcChooserViewModel vm) return;
-            _vm = vm;
-            vm.ScrollToSelectedRequested += ShowSelected;
-            vm.PropertyChanged += SelectedNpcChanged;
-        };
-        Unloaded += (_, _) =>
-        {
-            if (_vm != null)
-            {
-                _vm.ScrollToSelectedRequested -= ShowSelected;
-                _vm.PropertyChanged -= SelectedNpcChanged;
-            }
-            _vm = null;
-        };
     }
 
-    private void ShowSelected()
+    private void Attach()
     {
-        if (_list != null) ListScrolling.ShowFirstIfHidden(_list, _vm?.SelectedNpc);
+        Detach();
+        if (!IsLoaded || DataContext is not NpcChooserViewModel vm) return;
+        _vm = vm;
+        vm.ScrollToSelectedRequested += ShowSelected; // a click on the face that's already picked: the list goes to its NPC
+        vm.PropertyChanged += SelectedNpcChanged;
+        SelectInList(vm.SelectedNpc);
+        // Selected on another page and out of view here: the list scrolls so the NPC is its first row. The
+        // scroll position it has put back stays otherwise.
+        if (vm.TakeSelectedElsewhere()) Remember.WhenBack(this, () => ListScrolling.ShowFirstIfHiddenNow(NpcList, NpcList.SelectedItem));
     }
 
-    /// <summary>
-    /// Opening the step with the selected NPC out of view (it was selected in Copy faces): the list scrolls so the NPC
-    /// is its first row. Runs after the list has put back its scroll position.
-    /// </summary>
-    private void ShowSelectedFirst(object sender, RoutedEventArgs e)
+    private void Detach()
     {
-        if (sender is not ListBox list) return;
-        _list = list;
-        SelectInList((DataContext as NpcChooserViewModel)?.SelectedNpc);
-        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => ListScrolling.ShowFirstIfHidden(list, list.SelectedItem));
+        if (_vm == null) return;
+        _vm.ScrollToSelectedRequested -= ShowSelected;
+        _vm.PropertyChanged -= SelectedNpcChanged;
+        _vm = null;
     }
+
+    private void ShowSelected() => ListScrolling.ShowFirstIfHidden(NpcList, _vm?.SelectedNpc);
 
     /// <summary>The NPC whose faces show changed (a click, or chosen elsewhere): the list selects it, unless it's already one of the selected.</summary>
     private void SelectedNpcChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(NpcChooserViewModel.SelectedNpc) && !_syncing) SelectInList(_vm?.SelectedNpc);
+        if (e.PropertyName != nameof(NpcChooserViewModel.SelectedNpc)) return;
+        _vm?.TakeSelectedElsewhere(); // this list shows it already
+        if (!_syncing) SelectInList(_vm?.SelectedNpc);
     }
 
     private void SelectInList(NpcRowViewModel? row)
     {
-        if (_list == null || (row != null && _list.SelectedItems.Contains(row))) return;
+        if (row != null && NpcList.SelectedItems.Contains(row)) return;
         _syncing = true;
-        try { _list.SelectedItem = row; }
+        try { NpcList.SelectedItem = row; }
         finally { _syncing = false; }
-        _vm?.SetSelectedRows(_list.SelectedItems.OfType<NpcRowViewModel>());
+        _vm?.SetSelectedRows(NpcList.SelectedItems.OfType<NpcRowViewModel>());
     }
 
     /// <summary>
@@ -74,6 +69,7 @@ public partial class NpcChooserView : UserControl
         if (_syncing || sender is not ListBox list || list.DataContext is not NpcChooserViewModel vm) return;
         var selected = list.SelectedItems.OfType<NpcRowViewModel>().ToList();
         vm.SetSelectedRows(selected);
+        if (Remember.IsSelecting) return; // the NPCs you had selected, put back
         var shown = e.AddedItems.OfType<NpcRowViewModel>().LastOrDefault()
                     ?? (vm.SelectedNpc != null && selected.Contains(vm.SelectedNpc) ? vm.SelectedNpc : selected.FirstOrDefault());
         // Nothing selected because the list was filtered: the NPC stays shown (the list keeps it).

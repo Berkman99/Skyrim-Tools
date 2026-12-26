@@ -55,9 +55,13 @@ public partial class FavoritesViewModel : ObservableObject
     /// <summary>The picks this page was made for: they stay its own while NAM changes to another picks profile.</summary>
     private readonly ProfileSelections _selections;
 
+    /// <summary>Where this page's scrollbars, dividers, sizes and folds are kept (see Views.Remember).</summary>
+    public Views.ViewMemory Memory { get; }
+
     public FavoritesViewModel(MainViewModel main, NpcChooserViewModel chooser)
     {
         _selections = main.Selections;
+        Memory = main.MemoryOf(_selections);
         _main = main;
         _chooser = chooser;
         Reload();

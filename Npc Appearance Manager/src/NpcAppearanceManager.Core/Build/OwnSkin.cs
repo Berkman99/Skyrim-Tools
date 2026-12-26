@@ -23,11 +23,26 @@ public static class OwnSkin
 
     public static bool IsBeast(IRaceGetter race) => race.Keywords?.Any(k => k.FormKey == IsBeastRace) == true;
 
+    /// <summary>
+    /// Whether NPCs of the race keep their face mod's skin: Khajiit and Argonians, and kids. Your character's skin is never
+    /// a kid's: they'd only get the game's kid skin in place of their face mod's.
+    /// </summary>
+    public static bool KeepsItsSkin(IRaceGetter race) => IsBeast(race) || race.Flags.HasFlag(Race.Flag.Child);
+
+    /// <summary>
+    /// What the game itself gives heads of the race and sex, never what a mod made of the race (it can give
+    /// the race a head and skin of its own): your skin mods are made for the game's.
+    /// </summary>
+    private static IHeadDataGetter? GameHeadData(IRaceGetter race, bool female, RecordView records) =>
+        records.OfGame<IRaceGetter>(race.FormKey) is not { } its ? null : female ? its.HeadData?.Female : its.HeadData?.Male;
+
+    /// <summary>The race's normal head for the sex, or null when it has none.</summary>
+    private static IHeadPartGetter? GameHeadPart(IRaceGetter race, bool female, RecordView records) =>
+        GameHeadData(race, female, records)?.HeadParts.Select(p => records.OfGame<IHeadPartGetter>(p.Head.FormKey)).FirstOrDefault(p => p?.Type == HeadPart.TypeEnum.Face);
+
     /// <summary>The mesh of the race's normal head for the sex ("meshes\..."), or null when it has none.</summary>
     internal static string? GameHeadMesh(IRaceGetter race, bool female, RecordView records) =>
-        (female ? race.HeadData?.Female : race.HeadData?.Male)?.HeadParts
-            .Select(p => records.TryResolve<IHeadPartGetter>(p.Head.FormKey, out var part) ? part : null)
-            .FirstOrDefault(p => p?.Type == HeadPart.TypeEnum.Face)?.Model?.File.GivenPath is { Length: > 0 } model
+        GameHeadPart(race, female, records)?.Model?.File.GivenPath is { Length: > 0 } model
             ? (model.StartsWith(@"meshes\", StringComparison.OrdinalIgnoreCase) ? model : @"meshes\" + model) : null;
 
     /// <summary>
@@ -146,10 +161,13 @@ public static class OwnSkin
         return null;
     }
 
-    /// <summary>The race's normal head skin for the sex (its default face texture), or null when it has none.</summary>
+    /// <summary>
+    /// The race's normal head skin for the sex: its default face texture, else its normal head's own (Breton men have
+    /// no default one), or null when it has neither.
+    /// </summary>
     internal static ITextureSetGetter? HeadSkin(IRaceGetter race, bool female, RecordView records) =>
-        (female ? race.HeadData?.Female : race.HeadData?.Male)?.DefaultFaceTexture is { IsNull: false } link
-        && records.TryResolve<ITextureSetGetter>(link.FormKey, out var set) ? set : null;
+        new[] { GameHeadData(race, female, records)?.DefaultFaceTexture.FormKey, GameHeadPart(race, female, records)?.TextureSet.FormKey }
+            .Select(k => k is { IsNull: false } key && records.TryResolve<ITextureSetGetter>(key, out var set) ? set : null).FirstOrDefault(s => s != null);
 
     /// <summary>
     /// The slots of a face mesh's head that hold its skin: colour, normal, subsurface and specular. Not the face tint's,
@@ -163,6 +181,13 @@ public static class OwnSkin
     /// </summary>
     internal static bool HasGameSkin(PicksWriter.Source nif, Func<string, bool> gameHas) =>
         NifCache.HeadSkin(nif, HeadSkinFiles) is { } skin && skin.All(gameHas);
+
+    /// <summary>The skin files a face is drawn with: those on its mesh's head, and those of these face textures.</summary>
+    internal static IEnumerable<string> SkinFiles(PicksWriter.Source nif, params ITextureSetGetter?[] sets) =>
+        (NifCache.HeadSkin(nif, HeadSkinFiles) ?? []).Concat(sets.SelectMany(s => s == null ? [] : new[]
+            {
+                s.Diffuse, s.NormalOrGloss, s.EnvironmentMaskOrSubsurfaceTint, s.GlowOrDetailMap, s.Height, s.Environment, s.Multilayer, s.BacklightMaskOrSpecular,
+            }).Select(t => Texture(t?.GivenPath)).Where(t => t.Length > 0));
 
     /// <summary>The skin files on a mesh's heads (null: none has a face tint, or it can't be read).</summary>
     private static string[]? HeadSkinFiles(string path)

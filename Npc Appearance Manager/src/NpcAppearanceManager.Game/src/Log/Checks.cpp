@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "Log/Checks.h"
+#include "Log/MeshFile.h"
 
 #include <DirectXPackedVector.h>
 #include <DirectXTex.h>
@@ -465,7 +466,8 @@ namespace NAM::Checks
             }
         }
 
-        // One thread for every NPC's checks, in the order they came into view.
+        // One thread for every NPC's checks: the one nearest the player next, so whoever you stand by doesn't wait behind
+        // everyone you walked past. All of them get their turn.
         std::mutex                            g_lock;
         std::condition_variable               g_wake;
         std::deque<std::pair<Job, Done>>      g_queue;
@@ -546,6 +548,14 @@ namespace NAM::Checks
         return true;
     }
 
+    std::string Problem(const std::string& a_path)
+    {
+        const auto path = Lower(a_path);
+        const auto data = GameFile(path);
+        if (!data) return {};
+        return path.ends_with(".dds") ? TextureProblem(*data) : path.ends_with(".nif") ? MeshFile::Problem(*data) : std::string{};
+    }
+
     void Run(Job a_job, Done a_done)
     {
         static std::once_flag started;
@@ -556,8 +566,13 @@ namespace NAM::Checks
                     {
                         std::unique_lock held(g_lock);
                         g_wake.wait(held, [] { return !g_queue.empty(); });
-                        next = std::move(g_queue.front());
-                        g_queue.pop_front();
+                        auto nearest = g_queue.begin();
+                        if (const auto* player = RE::PlayerCharacter::GetSingleton(); player && g_queue.size() > 1) {
+                            const auto here = player->GetPosition();
+                            nearest = std::ranges::min_element(g_queue, {}, [&](const auto& a_one) { return a_one.first.place.GetSquaredDistance(here); });
+                        }
+                        next = std::move(*nearest);
+                        g_queue.erase(nearest);
                     }
                     std::vector<std::string> problems, drawn;
                     try {

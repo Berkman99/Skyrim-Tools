@@ -10,7 +10,7 @@ public enum OwnSkinFit
     Fits,
     /// <summary>A head of its mod's own, laid out differently from the game's (COTR-style): its whole mod is left out of the list.</summary>
     OwnHead,
-    /// <summary>Not for it otherwise (Khajiit and Argonians, a race NAM can't read, or a face that already uses your skin).</summary>
+    /// <summary>Not for it otherwise (kids, Khajiit and Argonians, a race NAM can't read, or a face that already uses your skin).</summary>
     Other,
 }
 
@@ -41,6 +41,30 @@ public sealed class KnownNpc
     public string? Race { get; set; }
 }
 
+/// <summary>Why Save left a face out.</summary>
+public enum NotUsedReason
+{
+    /// <summary>A part it needs isn't in any installed mod's file of a plugin.</summary>
+    Dependency,
+    FaceMesh,
+    NoRecord,
+    Plugin,
+    OriginalRecord,
+}
+
+/// <summary>Faces of one mod the last Save left out for one reason (NPCs: FormKey text).</summary>
+public sealed class NotUsedFaces
+{
+    public NotUsedReason Reason { get; set; }
+
+    /// <summary>The plugin the reason is about ("" for none).</summary>
+    public string Plugin { get; set; } = "";
+
+    /// <summary>The faces' mod.</summary>
+    public string Mod { get; set; } = "";
+    public List<string> Npcs { get; set; } = [];
+}
+
 /// <summary>Choices made for one MO2 profile (or one game folder without MO2).</summary>
 public sealed class ProfileSelections
 {
@@ -59,8 +83,14 @@ public sealed class ProfileSelections
     /// <summary>NPC FormKey text → who the NPC is and which mod adds it, for the NPCs above (see <see cref="KnownNpc"/>).</summary>
     public Dictionary<string, KnownNpc> KnownNpcs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Pick mods' "Use" and "Don't use" mods → their Nexus number, for a link when one isn't installed.</summary>
+    /// <summary>
+    /// The mods something is set for as a whole (teal, red, "Use own skin", add-ons, hidden) → their Nexus number: for a link when one
+    /// isn't installed, and to know it again after you renamed it (see <see cref="ModRenames"/>).
+    /// </summary>
     public Dictionary<string, int> KnownModIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The installed mods of those mods' Nexus pages when NAM last looked → the page. Null: never looked yet.</summary>
+    public Dictionary<string, int>? PageMods { get; set; }
 
     /// <summary>
     /// NPC keys are matched without regard to case: a plugin's name can come in different cases (skyrim.esm, Skyrim.esm), and
@@ -72,7 +102,10 @@ public sealed class ProfileSelections
         Copies = Rewrap(Copies);
         Names = Rewrap(Names);
         KnownNpcs = Rewrap(KnownNpcs);
+        KnownModIds = Rewrap(KnownModIds);
+        if (PageMods != null) PageMods = Rewrap(PageMods);
         OwnSkinChecked = Rewrap(OwnSkinChecked);
+        if (SavedOptions != null) SavedOptions.FixedProfiles = Rewrap(SavedOptions.FixedProfiles);
     }
 
     private static Dictionary<string, T> Rewrap<T>(Dictionary<string, T> source)
@@ -91,6 +124,9 @@ public sealed class ProfileSelections
 
     /// <summary>The picks, copies and names as last saved (Summary's Save), to tell what's new.</summary>
     public string? SavedPicks { get; set; }
+
+    /// <summary>The picked faces the last Save left out, with why, for Summary's line.</summary>
+    public List<NotUsedFaces> NotUsed { get; set; } = [];
 
     /// <summary>The add-ons you ticked in Save's question, each as "face mod|add-on".</summary>
     public List<string> AddOns { get; set; } = [];
@@ -128,32 +164,79 @@ public sealed class ProfileSelections
     /// <summary>Pick mods' red mods ("Don't use for its NPCs"), in the order you set them.</summary>
     public List<string> DontUseMods { get; set; } = [];
 
+    /// <summary>"Hide this mod's faces": the mods whose faces Pick faces and Copy faces don't show.</summary>
+    public List<string> HiddenMods { get; set; } = [];
+
+    /// <summary>The "FF" tag turned off: the mods whose faces show the renderer's mugshots instead of FaceFinder's.</summary>
+    public List<string> NoFaceFinderMods { get; set; } = [];
+
     /// <summary>
     /// Picks the old right-click "Use / Don't use this mod for all its NPCs" saved for every NPC of the mod (not picked by
     /// you) were taken off, once, after Pick mods' toggles took over.
     /// </summary>
     public bool OldModPicksCleared { get; set; }
+
+    /// <summary>How the pages were left. Null: saved before each picks profile had its own (see <see cref="AppSettings.Load()"/>).</summary>
+    [JsonPropertyName("Pages")]
+    public PagesState? SavedPages { get; set; }
+
+    [JsonIgnore]
+    public PagesState Pages => SavedPages ??= new PagesState();
+
+    /// <summary>What Settings is set to. Null: saved before each picks profile had its own (see <see cref="AppSettings.Load()"/>).</summary>
+    [JsonPropertyName("Options")]
+    public ProfileOptions? SavedOptions { get; set; }
+
+    [JsonIgnore]
+    public ProfileOptions Options => SavedOptions ??= new ProfileOptions();
+
+    /// <summary>Where its scrollbars, dividers, sizes and folds were left. Null: saved before each picks profile had its own.</summary>
+    [JsonPropertyName("View")]
+    public ViewState? SavedView { get; set; }
+
+    [JsonIgnore]
+    public ViewState View => SavedView ??= new ViewState();
 }
 
-/// <summary>Settings saved next to the program as NpcAppearanceManager.settings.json.</summary>
-public sealed class AppSettings
+/// <summary>What a picks profile has chosen in Settings. Where things are on your PC (manager, MO2, folders) is every profile's: see <see cref="AppSettings"/>.</summary>
+public sealed class ProfileOptions
 {
-    public const string AppName = "NPC Appearance Manager";
-
-    /// <summary>The mod manager picked on first start ("Select Mod Manager"); null until then.</summary>
-    public Environment.ModManager? Manager { get; set; }
-
-    public string? Mo2IniPath { get; set; }
-
-    /// <summary>
-    /// Settings' "MO2 profile" / "Vortex profile" when you chose one: the MO2 (its ini) or "vortex" → the profile NAM stays on.
-    /// None: Automatic, NAM follows the one that's active.
-    /// </summary>
+    /// <summary>"MO2 profile" when you chose one: the MO2 (its ini) → the profile NAM stays on. None: Automatic, NAM follows the one that's active.</summary>
     public Dictionary<string, string> FixedProfiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    public string? GameFolder { get; set; }
+    /// <summary>
+    /// "Use FaceFinder". Saved under a new name: while FaceFinder waited for a key it was always saved as off, and
+    /// that old value shouldn't keep it off now that it works.
+    /// </summary>
+    [JsonPropertyName("FaceFinderOn")]
+    public bool UseFaceFinder { get; set; } = true;
 
-    // Remembered UI state.
+    /// <summary>"Download all FaceFinder pictures": saves every picture in the background, not just the NPCs you open.</summary>
+    public bool DownloadAllFaceFinder { get; set; }
+
+    /// <summary>"Hide mods not installed": FaceFinder faces and your own mugshots of mods you don't have aren't shown (a picked face still is).</summary>
+    public bool HideNotInstalled { get; set; }
+
+    /// <summary>What draws the mugshots that neither your folder nor FaceFinder has. On from the start, so nobody opens NAM to empty pages.</summary>
+    public MugshotGeneratorKind Generator { get; set; } = MugshotGeneratorKind.InternalRenderer;
+
+    /// <summary>"Render all NPCs": renders every missing mugshot in the background, not just the NPC you open.</summary>
+    public bool RenderAllNpcs { get; set; }
+
+    /// <summary>"Exclude height": picked NPCs keep the height they have in the game instead of their face mod's.</summary>
+    public bool ExcludeHeight { get; set; }
+}
+
+/// <summary>How a picks profile's pages were left: searches, filters, ticks and which panels are open. (Scrollbars and sizes are in <see cref="ViewState"/>, what's selected is in <see cref="ProfileSelections"/>.)</summary>
+public sealed class PagesState
+{
+    // Pick mods.
+    public string ModSearch { get; set; } = "";
+    public bool HideEnabledMods { get; set; }
+    public bool HideDisabledMods { get; set; }
+    public bool HidePluginlessMods { get; set; }
+
+    // Pick faces, and Copy faces' NPC 1 list.
     public string NpcSearch { get; set; } = "";
     public string? NpcModFilter { get; set; }
     /// <summary>"Hide NPCs with single face" in Pick faces and Copy faces' NPC 1 list (off: every NPC shows).</summary>
@@ -162,12 +245,16 @@ public sealed class AppSettings
     /// <summary>"Show generic NPCs" in Pick faces and Copy faces' NPC 1 list (off: only named characters).</summary>
     public bool ShowGenericNpcs { get; set; }
 
-    /// <summary>"Show picks only": shared by Pick faces and Copy faces' NPC 1 list.</summary>
-    public bool ShowPicksOnly { get; set; }
+    /// <summary>
+    /// "Picked" (amber NPCs), "Use for its NPCs" (teal) and "Everyone else": the kinds the list shows, shared by Pick faces and
+    /// Copy faces' NPC 1 list. Null: not set yet (see <see cref="ReadOldTicks"/>).
+    /// </summary>
+    public bool? ShowPicked { get; set; }
+    public bool? ShowUseMod { get; set; }
+    public bool? ShowOthers { get; set; }
 
-    /// <summary>"Hide disabled" (NPCs a disabled mod adds) and "Hide picked" (amber or teal NPCs): shared by Pick faces and Copy faces' NPC 1 list.</summary>
+    /// <summary>"Hide disabled" (NPCs a disabled mod adds): shared by Pick faces and Copy faces' NPC 1 list.</summary>
     public bool HideDisabledNpcs { get; set; }
-    public bool HidePickedNpcs { get; set; }
 
     /// <summary>Gender and race filters, shared by Pick faces and Copy faces' NPC 1 list (null: all).</summary>
     public string? NpcGenderFilter { get; set; }
@@ -181,37 +268,131 @@ public sealed class AppSettings
     /// <summary>"Show generic NPCs" in Copy faces' NPC 2 list.</summary>
     public bool CopyShowGenericNpcs { get; set; }
 
-    /// <summary>"Show picks only" on Copy faces' NPC 2 list (its own).</summary>
-    public bool CopyShowPicksOnly { get; set; }
+    /// <summary>"Picked", "Use for its NPCs" and "Everyone else" on Copy faces' NPC 2 list (its own).</summary>
+    public bool? CopyShowPicked { get; set; }
+    public bool? CopyShowUseMod { get; set; }
+    public bool? CopyShowOthers { get; set; }
 
-    /// <summary>"Hide disabled" and "Hide picked" on Copy faces' NPC 2 list (its own).</summary>
+    /// <summary>"Hide disabled" on Copy faces' NPC 2 list (its own).</summary>
     public bool CopyHideDisabledNpcs { get; set; }
-    public bool CopyHidePickedNpcs { get; set; }
 
     /// <summary>"Hide used" on Copy faces' NPC 2 list: leaves out NPCs with no free face.</summary>
     public bool CopyHideUsedNpcs { get; set; }
     public string? CopyGenderFilter { get; set; }
     public string? CopyRaceFilter { get; set; }
 
+    // The "Show only" and "Hide" ticks from before the three kinds had one tick each: read once, then gone from the file.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool ShowPicksOnly { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool HidePickedNpcs { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool? ShowUseModOnly { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool? HideUseModNpcs { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool CopyShowPicksOnly { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool CopyHidePickedNpcs { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool? CopyShowUseModOnly { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool? CopyHideUseModNpcs { get; set; }
+
+    /// <summary>The three kinds' ticks, from the old ones the first time, so the lists show the same NPCs as before. All on for a new profile.</summary>
+    public void ReadOldTicks()
+    {
+        if (ShowPicked == null || ShowUseMod == null || ShowOthers == null)
+            (ShowPicked, ShowUseMod, ShowOthers) = Kinds(ShowPicksOnly, HidePickedNpcs, ShowUseModOnly, HideUseModNpcs);
+        if (CopyShowPicked == null || CopyShowUseMod == null || CopyShowOthers == null)
+            (CopyShowPicked, CopyShowUseMod, CopyShowOthers) = Kinds(CopyShowPicksOnly, CopyHidePickedNpcs, CopyShowUseModOnly, CopyHideUseModNpcs);
+        ShowPicksOnly = HidePickedNpcs = CopyShowPicksOnly = CopyHidePickedNpcs = false;
+        ShowUseModOnly = HideUseModNpcs = CopyShowUseModOnly = CopyHideUseModNpcs = null;
+    }
+
+    // The teal ticks are null in settings from before teal had its own: the picked ones were both colors then.
+    private static (bool, bool, bool) Kinds(bool onlyPicked, bool hidePicked, bool? onlyTeal, bool? hideTeal)
+    {
+        var (onlyUse, hideUse) = (onlyTeal ?? onlyPicked, hideTeal ?? hidePicked);
+        var only = onlyPicked || onlyUse;
+        var kinds = (Picked: !hidePicked && (!only || onlyPicked), Use: !hideUse && (!only || onlyUse), Others: !only);
+        return kinds is (false, false, false) ? (true, true, true) : kinds; // never an empty list
+    }
+
     /// <summary>The favorites panel is open (shared by Pick faces and Copy faces).</summary>
     public bool FavoritesOpen { get; set; }
 
-    // Where the NPC lists' dividers and scroll bars were left.
-    public double NpcListWidth { get; set; } = 340;
-    public double CopyListsWidth { get; set; } = 560;
-    public double FavoritesWidth { get; set; } = 360;
-    public double NpcListScroll { get; set; }
-    public double CopyTargetScroll { get; set; }
-    public double CopySourceScroll { get; set; }
-    public double PictureSize { get; set; } = 230;
+    // How far down each NPC list was scrolled, from before ViewState: moved there when read.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public double NpcListScroll { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public double CopyTargetScroll { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public double CopySourceScroll { get; set; }
 
-    /// <summary>Pick mods' own mugshot size (not shared with Pick faces and Copy faces).</summary>
-    public double ModPictureSize { get; set; } = 230;
+    /// <summary>Summary's "Use mod" and "Don't use mod" lists are open.</summary>
+    public bool UseListOpen { get; set; }
+    public bool DontUseListOpen { get; set; }
+
+    /// <summary>Summary's "faces not used" line is open.</summary>
+    public bool NotUsedOpen { get; set; }
+}
+
+/// <summary>Settings saved next to the program as NpcAppearanceManager.settings.json.</summary>
+public sealed class AppSettings
+{
+    public const string AppName = "NPC Appearance Manager";
+
+    /// <summary>The mod manager picked on first start ("Select Mod Manager"); null until then.</summary>
+    public Environment.ModManager? Manager { get; set; }
+
+    public string? Mo2IniPath { get; set; }
+
+    /// <summary>What a chosen Vortex profile is kept under (a chosen MO2 profile: its MO2's modlist).</summary>
+    public const string VortexKey = "vortex";
+
+    /// <summary>
+    /// "Vortex profile" when you chose one (null: Automatic). Every picks profile's: with Vortex, the Vortex profile is what
+    /// decides which picks profile is used.
+    /// </summary>
+    public string? FixedVortexProfile { get; set; }
+
+    /// <summary>The profile you chose for NAM to stay on (null: Automatic): in MO2, the one the picks profile used there has.</summary>
+    public string? FixedProfile(string key) => key == VortexKey ? FixedVortexProfile : PicksOf(key).Options.FixedProfiles.GetValueOrDefault(key);
+
+    public void SetFixedProfile(string key, string? profile)
+    {
+        if (key == VortexKey) FixedVortexProfile = profile;
+        else if (profile == null) PicksOf(key).Options.FixedProfiles.Remove(key);
+        else PicksOf(key).Options.FixedProfiles[key] = profile;
+    }
+
+    public string? GameFolder { get; set; }
+
+    /// <summary>What's remembered for all of NAM, not per picks profile: the pop-up windows' sizes, Settings' scrollbar, the page NAM opens on.</summary>
+    public ViewState View { get; set; } = new();
+
+    // Sizes every picks profile shared, from before each had its own ViewState: moved there when read.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? NpcListWidth { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? CopyListsWidth { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? FavoritesWidth { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? PictureSize { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? ModPictureSize { get; set; }
+
+    private void MoveToViews()
+    {
+        foreach (var picks in PicksProfiles.Select(p => p.Picks).Append(Shared))
+        {
+            var pages = picks.Pages;
+            if (picks.SavedView == null)
+                foreach (var (key, value) in new (string, double?)[]
+                         {
+                             ("Size/Pick faces/ListDivider", NpcListWidth), ("Size/Copy faces/ListsDivider", CopyListsWidth), (ViewState.FavoritesPanel, FavoritesWidth),
+                             (ViewState.FaceMugshots, PictureSize), (ViewState.ModMugshots, ModPictureSize),
+                             ("Scroll/Pick faces/NpcList", pages.NpcListScroll), ("Scroll/Copy faces/TargetList", pages.CopyTargetScroll), ("Scroll/Copy faces/SourceList", pages.CopySourceScroll),
+                         })
+                    if (value is > 0) picks.View.Numbers[key] = value.Value;
+            (pages.NpcListScroll, pages.CopyTargetScroll, pages.CopySourceScroll) = (0, 0, 0);
+        }
+        NpcListWidth = CopyListsWidth = FavoritesWidth = PictureSize = ModPictureSize = null;
+    }
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }
     public double? WindowWidth { get; set; }
     public double? WindowHeight { get; set; }
     public bool WindowMaximized { get; set; }
+
+    /// <summary>"Hide page descriptions", for every NAM profile.</summary>
+    public bool HidePageDescriptions { get; set; }
 
     /// <summary>A mugshots folder you picked (null: the default one in NAM's saved files).</summary>
     public string? MugshotsFolder { get; set; }
@@ -223,33 +404,31 @@ public sealed class AppSettings
     /// <summary>You picked a mugshots folder that isn't there anymore.</summary>
     [JsonIgnore]
     public bool MugshotsFolderMissing => !string.IsNullOrWhiteSpace(MugshotsFolder) && !Directory.Exists(MugshotsFolder);
-    /// <summary>
-    /// "Use FaceFinder". Saved under a new name: while FaceFinder waited for a key it was always saved as off, and
-    /// that old value shouldn't keep it off now that it works.
-    /// </summary>
-    [JsonPropertyName("FaceFinderOn")]
-    public bool UseFaceFinder { get; set; } = true;
 
-    /// <summary>"Download all FaceFinder pictures": saves every picture in the background, not just the NPCs you open.</summary>
-    public bool DownloadAllFaceFinder { get; set; }
+    // The picks profile's own choices (see ProfileOptions).
+    [JsonIgnore]
+    public bool UseFaceFinder { get => Selected.Options.UseFaceFinder; set => Selected.Options.UseFaceFinder = value; }
 
-    /// <summary>"Hide mods not installed": FaceFinder faces of mods you don't have aren't shown (a picked one still is).</summary>
-    public bool HideNotInstalled { get; set; }
+    [JsonIgnore]
+    public bool DownloadAllFaceFinder { get => Selected.Options.DownloadAllFaceFinder; set => Selected.Options.DownloadAllFaceFinder = value; }
 
-    /// <summary>What draws the mugshots that neither your folder nor FaceFinder has. On from the start, so nobody opens NAM to empty pages.</summary>
-    public MugshotGeneratorKind Generator { get; set; } = MugshotGeneratorKind.InternalRenderer;
+    [JsonIgnore]
+    public bool HideNotInstalled { get => Selected.Options.HideNotInstalled; set => Selected.Options.HideNotInstalled = value; }
 
-    /// <summary>"Render all NPCs": renders every missing mugshot in the background, not just the NPC you open.</summary>
-    public bool RenderAllNpcs { get; set; }
+    [JsonIgnore]
+    public MugshotGeneratorKind Generator { get => Selected.Options.Generator; set => Selected.Options.Generator = value; }
+
+    [JsonIgnore]
+    public bool RenderAllNpcs { get => Selected.Options.RenderAllNpcs; set => Selected.Options.RenderAllNpcs = value; }
+
+    [JsonIgnore]
+    public bool ExcludeHeight { get => Selected.Options.ExcludeHeight; set => Selected.Options.ExcludeHeight = value; }
 
     /// <summary>
     /// The old "Use own skin" checkbox (on for every face mod at once). Read once: with it on, every face mod in Settings'
     /// "Use own skin" list starts ticked (<see cref="ProfileSelections.OwnSkinMods"/>), then it's turned off.
     /// </summary>
     public bool UseOwnSkin { get; set; }
-
-    /// <summary>"Exclude height": picked NPCs keep the height they have in the game instead of their face mod's.</summary>
-    public bool ExcludeHeight { get; set; }
 
     /// <summary>Mod name → folder name inside the mugshots folder, when they differ.</summary>
     public Dictionary<string, string> MugshotFolderLinks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -269,12 +448,16 @@ public sealed class AppSettings
 
     /// <summary>The picks profile the open modlist uses (null: "Default").</summary>
     [JsonIgnore]
-    public PicksProfile? PicksProfileInUse =>
-        Modlist != null && PicksProfileOf.TryGetValue(Modlist, out var id) ? PicksProfiles.FirstOrDefault(p => p.Id == id) : null;
+    public PicksProfile? PicksProfileInUse => ProfileOf(Modlist);
+
+    private PicksProfile? ProfileOf(string? modlist) =>
+        modlist != null && PicksProfileOf.TryGetValue(modlist, out var id) ? PicksProfiles.FirstOrDefault(p => p.Id == id) : null;
+
+    private ProfileSelections PicksOf(string? modlist) => ProfileOf(modlist)?.Picks ?? Shared;
 
     /// <summary>The picks of the open modlist's picks profile.</summary>
     [JsonIgnore]
-    public ProfileSelections Selected => PicksProfileInUse?.Picks ?? Shared;
+    public ProfileSelections Selected => PicksOf(Modlist);
 
     /// <summary>Picks kept per profile before they were shared; read once into <see cref="Picks"/>, left as they were.</summary>
     public Dictionary<string, ProfileSelections> Profiles { get; set; } = [];
@@ -316,7 +499,8 @@ public sealed class AppSettings
         {
             if (File.Exists(path))
             {
-                var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), JsonOptions);
+                var text = File.ReadAllText(path);
+                var loaded = JsonSerializer.Deserialize<AppSettings>(text, JsonOptions);
                 if (loaded != null)
                 {
                     loaded.MugshotFolderLinks = new Dictionary<string, string>(loaded.MugshotFolderLinks, StringComparer.OrdinalIgnoreCase);
@@ -324,8 +508,17 @@ public sealed class AppSettings
                     loaded.Picks?.IgnoreKeyCase();
                     foreach (var profile in loaded.PicksProfiles) profile.Picks.IgnoreKeyCase();
                     loaded.PicksProfileOf = new Dictionary<string, string>(loaded.PicksProfileOf, StringComparer.OrdinalIgnoreCase);
-                    loaded.FixedProfiles = new Dictionary<string, string>(loaded.FixedProfiles, StringComparer.OrdinalIgnoreCase);
                     loaded.Picks ??= Merge(loaded.Profiles.Values);
+                    // Searches, ticks and Settings' choices used to be one set for all of NAM: every picks profile starts with that one.
+                    foreach (var picks in loaded.PicksProfiles.Select(p => p.Picks).Append(loaded.Picks))
+                    {
+                        picks.SavedPages ??= JsonSerializer.Deserialize<PagesState>(text, JsonOptions);
+                        if (picks.SavedOptions != null) continue;
+                        picks.SavedOptions = JsonSerializer.Deserialize<ProfileOptions>(text, JsonOptions)!;
+                        if (picks.SavedOptions.FixedProfiles.Remove(VortexKey, out var vortex)) loaded.FixedVortexProfile ??= vortex;
+                        picks.IgnoreKeyCase();
+                    }
+                    loaded.MoveToViews();
                     return loaded;
                 }
             }
@@ -363,6 +556,7 @@ public sealed class AppSettings
         merged.LastCopyTarget = first.LastCopyTarget;
         merged.LastCopySource = first.LastCopySource;
         merged.SavedPicks = first.SavedPicks;
+        merged.NotUsed = first.NotUsed;
         foreach (var p in ordered)
         {
             foreach (var (k, v) in p.Choices) merged.Choices.TryAdd(k, v);

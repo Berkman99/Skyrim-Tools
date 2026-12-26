@@ -51,6 +51,10 @@ Tag on a disabled mod => Pick mods / disabled | gray
 Tag on a mod that isn't installed => Pick mods / Not installed | yellow
 Hover text of the switch on a mod => Pick mods / Click to switch: as the game… (tooltip)
 
+[PICK MODS · Right-click a face or a mod]
+Link a mugshot folder => Pick mods / Link a mugshot folder to this…
+Open the mod's page => Pick mods / Open the mod s page
+
 [PICK MODS · Rest of the page]
 Mugshot size slider => Pick mods / Size | gray
 Hover text of the mugshot size slider => Pick mods / Mugshot size (tooltip)
@@ -70,10 +74,13 @@ Hover text of the race list => Pick faces / Only show NPCs of this race… (tool
 Tick box: NPCs with one face => Pick faces / Hide NPCs with single face
 Tick box: generic NPCs => Pick faces / Show generic NPCs
 Hover text of the generic NPCs tick box => Pick faces / Off: only named characters. On: also… (tooltip)
-Tick box: only picked NPCs => Pick faces / Show picks only
-Hover text of the only picked NPCs tick box => Pick faces / Only list NPCs whose face you… (tooltip)
-Tick box: hide picked NPCs => Pick faces / Hide picked
-Hover text of the hide picked NPCs tick box => Pick faces / Hide NPCs that have an amber… (tooltip)
+Dropdown of the three tick boxes below, all ticked => Pick faces / Show everyone
+Tick box: picked NPCs => Pick faces / Picked
+Hover text of the picked NPCs tick box => Pick faces / List NPCs whose face you picked (tooltip)
+Tick box: NPCs of Use for its NPCs mods => Pick faces / Use for its NPCs (tick)
+Hover text of that tick box, NPCs of Use for its NPCs mods => Pick faces / List NPCs that get their face from a Use… (tooltip)
+Tick box: every other NPC => Pick faces / Everyone else
+Hover text of the every other NPC tick box => Pick faces / List every other NPC (tooltip)
 
 [PICK FACES · Choices in the filter lists]
 Face source list: everything => Pick faces / Filter: all NPCs
@@ -142,9 +149,16 @@ Hover text: copied => Pick faces / In use: copied onto
 Hover text: teal mod => Pick faces / In use: used for
 Hover text: white => Copy faces / In use: has it in game
 
+[PICK FACES · FaceFinder tag on a mugshot]
+The tag => Pick faces / FaceFinder tag
+Hover text: FaceFinder's mugshot shows => Pick faces / FaceFinder tag: on (tooltip)
+Hover text: turned off for the mod => Pick faces / FaceFinder tag: off (tooltip)
+Hover text: only a label => Pick faces / FaceFinder tag: label (tooltip)
+
 [PICK FACES · Right-click a face]
 Add to favorites => Pick faces / Add to favorites
 Take off favorites => Pick faces / Remove from favorites
+Hide the mod's faces => Pick faces / Hide this mod s faces
 Use the mod for all its NPCs => Pick faces / Use this mod for all its…
 Don't use the mod for all its NPCs => Pick faces / Don t use this mod for…
 Link a mugshot folder => Pick faces / Link a mugshot folder to this…
@@ -184,10 +198,13 @@ Hover text of the race list => Copy faces / Only show NPCs of this race… (tool
 Tick box: NPCs with one face => Copy faces / Hide NPCs with single face
 Tick box: generic NPCs => Copy faces / Show generic NPCs
 Hover text of the generic NPCs tick box => Copy faces / Off: only named characters. On: also… (tooltip)
-Tick box: only picked NPCs => Copy faces / Show picks only
-Hover text of the only picked NPCs tick box => Copy faces / Only list NPCs whose face you… (tooltip)
-Tick box: hide picked NPCs => Copy faces / Hide picked
-Hover text of the hide picked NPCs tick box => Copy faces / Hide NPCs that have an amber… (tooltip)
+Dropdown of the three tick boxes below, all ticked => Copy faces / Show everyone
+Tick box: picked NPCs => Copy faces / Picked
+Hover text of the picked NPCs tick box => Copy faces / List NPCs whose face you picked (tooltip)
+Tick box: NPCs of Use for its NPCs mods => Copy faces / Use for its NPCs (tick)
+Hover text of that tick box, NPCs of Use for its NPCs mods => Copy faces / List NPCs that get their face from a Use… (tooltip)
+Tick box: every other NPC => Copy faces / Everyone else
+Hover text of the every other NPC tick box => Copy faces / List every other NPC (tooltip)
 
 [COPY FACES · NPC 2]
 Heading => Copy faces / NPC 2 (face to copy)
@@ -200,10 +217,13 @@ Hover text of the race list => Copy faces / Only show NPCs of this race… (tool
 Tick box: NPCs with one face => Copy faces / Hide NPCs with single face 2
 Tick box: generic NPCs => Copy faces / Show generic NPCs 2
 Hover text of the generic NPCs tick box => Copy faces / Off: only named characters. On: also… (tooltip) 2
-Tick box: only picked NPCs => Copy faces / Show picks only 2
-Hover text of the only picked NPCs tick box => Copy faces / Only list NPCs whose face you… (tooltip) 2
-Tick box: hide picked NPCs => Copy faces / Hide picked 2
-Hover text of the hide picked NPCs tick box => Copy faces / Hide NPCs that have an amber… (tooltip) 2
+Dropdown of the three tick boxes below, all ticked => Copy faces / Show everyone 2
+Tick box: picked NPCs => Copy faces / Picked 2
+Hover text of the picked NPCs tick box => Copy faces / List NPCs whose face you picked (tooltip) 2
+Tick box: NPCs of Use for its NPCs mods => Copy faces / Use for its NPCs (tick) 2
+Hover text of that tick box, NPCs of Use for its NPCs mods => Copy faces / List NPCs that get their face from a Use… (tooltip) 2
+Tick box: every other NPC => Copy faces / Everyone else 2
+Hover text of the every other NPC tick box => Copy faces / List every other NPC (tooltip) 2
 Tick box: hide used NPCs => Copy faces / Hide used
 Hover text of the hide used NPCs tick box => Copy faces / Hide used (tooltip)
 
@@ -212,6 +232,7 @@ Slider => Copy faces / Size | gray
 Hover text of the slider => Copy faces / Mugshot size (tooltip)
 
 [COPY FACES · Right-click a face]
+Hide the mod's faces => Copy faces / Hide this mod s faces
 Link a mugshot folder => Copy faces / Link a mugshot folder to this…
 Open the mod's page => Copy faces / Open the mod s page
 
@@ -248,6 +269,17 @@ Mod without a link => Summary / Link not found: reinstall it or… | yellow
 Button: you installed it => Summary / I ve installed it
 Hover text of that button => Summary / You copied this mod into Data:… (tooltip)
 
+[SUMMARY · Faces not used]
+The line, when it's 1 => Summary / 1 face not used | yellow
+The line => Summary / Faces not used | yellow
+Hover text of the line => Summary / Faces not used (tooltip)
+Reason: a dependency => Summary / Not used: dependency
+Reason: the face mesh => Summary / Not used: face mesh
+Reason: the NPC's record => Summary / Not used: no record
+Reason: the face mod's plugin => Summary / Not used: plugin
+Reason: the original's record => Summary / Not used: original record
+Under a dependency: the mod that needs it, and its NPCs => Summary / Dependency needed by
+
 [SUMMARY · Bottom of the page]
 Back button => Summary / Back
 Add-ons button => Summary / Add-ons
@@ -271,6 +303,7 @@ Saving failed => Summary · Save / Saving failed
 
 [SETTINGS · Top of the page]
 Heading => Settings / Settings
+Tick box: hide page descriptions => Settings / Hide page descriptions
 
 [SETTINGS · Setup]
 Heading => Settings · Setup / Setup
@@ -287,21 +320,21 @@ Vortex profile list => Settings · Setup / Vortex profile
 Hover text of the MO2 and Vortex profile lists => Settings · Setup / Automatic follows the profile… (tooltip)
 First choice in the MO2 and Vortex profile lists => Settings · Setup / Profile: automatic
 First choice when NAM can't tell which one is active => Settings · Setup / Profile: automatic, not known
-Picks profile list => Settings · Setup / Picks profile
-Picks profile list: first choice => Settings · Setup / Picks profile: default
+NAM profile list => Settings · Setup / Picks profile
+NAM profile list: first choice => Settings · Setup / Picks profile: default
 New button => Settings · Setup / New picks profile...
 Rename button => Settings · Setup / Rename picks profile...
 Delete button => Settings · Setup / Delete picks profile
-Explanation of picks profiles with MO2 => Settings · Setup / About picks profiles, MO2 | gray
-Explanation of picks profiles with Vortex => Settings · Setup / About picks profiles, Vortex | gray
-Explanation of picks profiles without a mod manager => Settings · Setup / About picks profiles | gray
-Pop-up: delete a picks profile => Settings · pop-ups / Delete picks profile
+Explanation of NAM profiles with MO2 (hover text of the list) => Settings · Setup / About picks profiles, MO2 | gray
+Explanation of NAM profiles with Vortex (hover text of the list) => Settings · Setup / About picks profiles, Vortex | gray
+Explanation of NAM profiles without a mod manager (hover text of the list) => Settings · Setup / About picks profiles | gray
+Pop-up: delete a NAM profile => Settings · pop-ups / Delete picks profile
 Skyrim folder box => Settings · Setup / Skyrim game folder
 Hover text of the Skyrim folder box => Settings · Setup / Only needed when NAM can t… (tooltip)
 Skyrim folder box when empty => Settings · Setup / The folder with SkyrimSE.exe (empty: NAM… (hint) | gray
 Button next to the Skyrim folder box => Settings · Setup / Browse... 2
 
-[SETTINGS · New and Rename picks profile]
+[SETTINGS · New and Rename NAM profile]
 Title of the new window => Picks profile window / New picks profile (window title)
 Title of the rename window => Picks profile window / Rename picks profile (window title)
 Name box when empty => Picks profile window / Name (hint) | gray
@@ -334,11 +367,15 @@ Vortex: what to do => Settings / Vortex not deployed, what to do | yellow
 Vortex: both in one line => Settings / Vortex not deployed, full | gray
 Anything else => Settings / Setup unreadable | gray
 
+[SETTINGS · Folders]
+Heading => Settings · Folders / Folders
+
 [SETTINGS · Location of saved files]
-Heading => Settings · Location of saved files / Location of saved files
+Name of the row => Settings · Location of saved files / Location of saved files
 Explanation => Settings · Location of saved files / Your settings, picks, mugshot cache and… | gray
 Open button => Settings · Location of saved files / Open
 Change button => Settings · Location of saved files / Change...
+Reset button => Settings · Location of saved files / Reset
 Pop-up: move them back => Settings · pop-ups / Move saved files back
 Title of the window to pick a folder => Settings · pop-ups / Pick saved files folder (window title)
 Pop-up: move them => Settings · pop-ups / Move saved files
@@ -346,6 +383,7 @@ While moving => Settings · Location of saved files / Moving your files
 While moving, with percent => Settings · Location of saved files / Moving files
 While starting fresh => Settings · Location of saved files / Starting fresh
 Problem: folder inside the old one => Settings · Location of saved files / Folder inside the current one
+Problem: folder in NAM's own mod => Settings · Location of saved files / Folder in NAM's own mod
 Problem: folder not empty => Settings · Location of saved files / Folder not empty
 Problem: no space => Settings · Location of saved files / Not enough space
 Problem: anything else => Settings · Location of saved files / Move failed
@@ -353,20 +391,22 @@ Problem: anything else => Settings · Location of saved files / Move failed
 [SETTINGS · Mugshots]
 Heading => Settings · Mugshots / Mugshots
 Explanation => Settings · Mugshots / Mugshots are loaded in this order:… | gray
+Tick box: hide mods not installed => Settings · Mugshots / Hide mods not installed
+Hover text of the hide mods tick box => Settings · Mugshots / Hides faces and mugshots from mods you… (tooltip)
 
-[SETTINGS · 1 Your mugshots]
-Heading => Settings · Mugshots / 1 Your mugshots
+[SETTINGS · Your mugshots]
+Name of the row => Settings · Mugshots / 1 Your mugshots
 Hover text of the folder => Settings · Mugshots / Layout: Mod name Plugin.esp FormID.png (tooltip)
 Explanation => Settings · Mugshots / Put mugshots you already have in… | gray
-Default folder button => Settings · Mugshots / Use default folder
 Open button => Settings · Mugshots / Open 2
 Change button => Settings · Mugshots / Change... 2
+Reset button => Settings · Mugshots / Reset
 Folder missing => Settings · Mugshots / Mugshots folder gone | yellow
 Title of the window to pick a folder => Settings · pop-ups / Pick mugshots folder (window title)
 Pop-up: move them => Settings · pop-ups / Move mugshots
 While moving => Settings · Mugshots / Moving mugshots
 
-[SETTINGS · 2 FaceFinder]
+[SETTINGS · FaceFinder]
 Heading => Settings · Mugshots / 2 FaceFinder
 Tick box: use FaceFinder => Settings · Mugshots / Use FaceFinder
 Hover text of the use FaceFinder tick box => Settings · Mugshots / Mugshots from npcfacefinder.com, and faces from… (tooltip)
@@ -377,13 +417,11 @@ Hover text of the download all tick box => Settings · Mugshots / About 40,000 m
 Explanation under the download all tick box => Settings · Mugshots / Off: a mugshot is downloaded and… | gray
 Remove button => Settings · Mugshots / Remove downloaded mugshots
 Hover text of the remove button => Settings · Mugshots / Deletes the FaceFinder mugshots saved on… (tooltip)
-Tick box: hide mods not installed => Settings · Mugshots / Hide mods not installed
-Hover text of the hide mods tick box => Settings · Mugshots / Hides FaceFinder faces from mods you… (tooltip)
 Pop-up: nothing to remove => Settings · pop-ups / No FaceFinder mugshots saved
 Pop-up: remove them => Settings · pop-ups / Delete FaceFinder mugshots
 Pop-up: remove them, with download all on => Settings · pop-ups / Delete FaceFinder mugshots, with Download all on
 
-[SETTINGS · 2 FaceFinder, status lines]
+[SETTINGS · FaceFinder, status lines]
 Getting the list => Settings · Mugshots / FaceFinder getting list | gray
 Getting the list, with count => Settings · Mugshots / FaceFinder getting list, count | gray
 List ready => Settings · Mugshots / FaceFinder list | gray
@@ -395,7 +433,7 @@ Mugshots: stopped => Settings · Mugshots / FaceFinder mugshots stopped | gray
 Mugshots: finished => Settings · Mugshots / FaceFinder mugshots done | gray
 Mugshots: failed ones, added at the end => Settings · Mugshots / FaceFinder mugshots failed count | gray
 
-[SETTINGS · 3 Render missing]
+[SETTINGS · Render missing]
 Heading => Settings · Mugshots / 3 Render missing
 Hover text of the renderer list => Settings · Mugshots / Internal renderer needs a graphics card (tooltip)
 Renderer list: off => Settings · Mugshots / Renderer: off
@@ -422,6 +460,8 @@ List when empty => Settings · Faces / No face mods to choose yet:… | gray
 Explanation under the list => Settings · Faces / Face mods whose faces already use… | gray
 Number of NPCs, when it's 1 => Settings · Faces / Own skin: 1 NPC | gray
 Number of NPCs => Settings · Faces / Own skin: NPCs | gray
+Hidden mods, title of the list => Settings · Faces / Hidden mods
+Button that shows a hidden mod's faces again => Settings · Faces / Unhide
 
 [SETTINGS · Windows to pick a file or folder]
 Title: MO2 instance => Settings · pop-ups / Pick ModOrganizer.ini (window title)

@@ -19,8 +19,10 @@ using NpcAppearanceManager.App.Views;
 
 namespace NpcAppearanceManager.App.ViewModels;
 
-public partial class NpcRowViewModel : ObservableObject
+public partial class NpcRowViewModel : ObservableObject, Views.IRemembered
 {
+    string Views.IRemembered.RememberAs => Entry.FormKey.ToString();
+
     public NpcEntry Entry { get; }
 
     /// <summary>Chosen mod name, or "" for the original look.</summary>
@@ -43,6 +45,8 @@ public partial class NpcRowViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsLocked))]
     [NotifyPropertyChangedFor(nameof(CopyBarText))]
     [NotifyPropertyChangedFor(nameof(ShowCopyBar))]
+    [NotifyPropertyChangedFor(nameof(LookCount))]
+    [NotifyPropertyChangedFor(nameof(LookCountText))]
     private bool _isPicked;
 
     /// <summary>Pick mods' "Use for its NPCs" mod its face comes from when you didn't pick one (null: none).</summary>
@@ -50,6 +54,8 @@ public partial class NpcRowViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsTeal))]
     [NotifyPropertyChangedFor(nameof(ShowCopyBar))]
     [NotifyPropertyChangedFor(nameof(CopyBarText))]
+    [NotifyPropertyChangedFor(nameof(LookCount))]
+    [NotifyPropertyChangedFor(nameof(LookCountText))]
     private string? _useMod;
 
     /// <summary>Pick mods' "Don't use" mod whose face the game would show, skipped (null: none).</summary>
@@ -123,14 +129,13 @@ public partial class NpcRowViewModel : ObservableObject
     {
         get
         {
-            // A mod that adds the NPC: its face there is the original too, one face with two keys.
-            string Same(string key) => Entry.OriginalIsLook && key == Entry.Original!.ModName ? "" : key;
             var taken = CopiedFaces.Select(Same).ToHashSet();
             if (!HasCopy && (!Entry.OnlyToCopy || IsPicked || IsTeal)) taken.Add(Same(ChosenMod)); // an NPC that isn't in the game shows no face there
             var faces = Entry.Looks.Select(l => Same(l.ModName)).Concat(ShownOnline.Select(o => o.ChoiceKey));
             if (Entry.NotInstalled) { if (OwnFaceOf?.Invoke(this) is { } own) faces = faces.Append(own); }
             else if (CopyableLook("") != null) faces = faces.Append(""); // none for a random face: there's nothing to copy
-            return faces.Any(f => !taken.Contains(f));
+            var hidden = HiddenFaces();
+            return faces.Any(f => !taken.Contains(f) && !hidden.Contains(f));
         }
     }
 
@@ -179,14 +184,50 @@ public partial class NpcRowViewModel : ObservableObject
         : ChosenOnline is { } online ? NamText.Get("Pick faces / Mod not installed", ("mod", online.Mod.Name))
         : IsMissingPick ? NamText.Get("Pick faces / Mod not installed", ("mod", PickKeys.NameOf(ChosenMod)))
         : ChosenMod;
-    /// <summary>"Hide mods not installed" (Settings): FaceFinder faces of mods you don't have aren't shown, except the picked one.</summary>
+    /// <summary>"Hide mods not installed" (Settings): FaceFinder faces and your own mugshots of mods you don't have aren't shown, except the picked face.</summary>
     public static bool HideNotInstalled { get; set; }
 
     /// <summary>The FaceFinder faces shown for it (all, or only the picked one with "Hide mods not installed").</summary>
     public IEnumerable<OnlineLook> ShownOnline => HideNotInstalled ? Online.Where(o => o.ChoiceKey == ChosenMod) : Online;
 
-    /// <summary>Its faces: mods' and FaceFinder's, or just the original for an NPC no mod changes.</summary>
-    public int LookCount => Math.Max(1, Entry.Looks.Count + ShownOnline.Count() + (Entry.Looks.Count == 0 ? 1 : 0));
+    /// <summary>The mods whose faces aren't shown (see <see cref="HiddenMods"/>).</summary>
+    public static HiddenMods Hidden { get; set; } = HiddenMods.None;
+
+    private static readonly HashSet<string> NoFaces = [];
+
+    /// <summary>A mod that adds the NPC: its face there is the original too, one face with two keys.</summary>
+    public string Same(string key) => Entry.OriginalIsLook && key == Entry.Original!.ModName ? "" : key;
+
+    /// <summary>
+    /// Its faces "Hide this mod's faces" leaves out (keys as <see cref="Same"/> gives them). A face you gave it (your pick or
+    /// a teal mod's) always shows, and when every face of it would be hidden, the one it has in game does.
+    /// </summary>
+    public IReadOnlySet<string> HiddenFaces()
+    {
+        if (!Hidden.Any) return NoFaces;
+        var own = Entry.NotInstalled ? OwnFaceOf?.Invoke(this) : null;
+        var hidden = new HashSet<string>();
+        var shown = false;
+        void Add(string key, bool isHidden) { if (isHidden) hidden.Add(Same(key)); else shown = true; }
+        foreach (var look in Entry.Looks) Add(look.ModName, Hidden.Has(look.ModName));
+        foreach (var online in ShownOnline) Add(online.ChoiceKey, Hidden.Has(online.Mod) || online.ChoiceKey == own && Hidden.Has(Entry.OriginalName));
+        if (own != null) { if (Online.All(o => o.ChoiceKey != own)) Add(own, Hidden.Has(Entry.OriginalName)); }
+        else if (!Entry.OriginalIsLook) Add("", Hidden.Has(Entry.OriginalName));
+        if (IsPicked || IsTeal || !shown) hidden.Remove(own != null && ChosenMod.Length == 0 ? own : Same(ChosenMod));
+        return hidden;
+    }
+
+    /// <summary>Its faces: mods' and FaceFinder's, or just the original for an NPC no mod changes. Hidden ones don't count.</summary>
+    public int LookCount
+    {
+        get
+        {
+            var hidden = HiddenFaces();
+            var looks = Entry.Looks.Count(l => !hidden.Contains(Same(l.ModName)));
+            var original = looks == 0 && (Entry.Looks.Count == 0 || !Entry.OriginalIsLook) && !hidden.Contains("");
+            return Math.Max(1, looks + ShownOnline.Count(o => !hidden.Contains(o.ChoiceKey)) + (original ? 1 : 0));
+        }
+    }
     public string LookCountText => LookCount == 1 ? NamText.Get("Pick faces / 1 face") : NamText.Get("Pick faces / Faces", ("count", LookCount));
 
     public NpcLook? ChosenLook => Entry.Looks.FirstOrDefault(l => l.ModName == ChosenMod);
@@ -249,6 +290,10 @@ public partial class LookTileViewModel : ObservableObject
     public string? MugshotPath { get; init; }
     public Func<string>? UnavailableReasonText { get; init; }
     public Func<string>? UnavailableMessageText { get; init; }
+    /// <summary>Its mod isn't installed (otherwise the mod is, but has no face for this NPC).</summary>
+    public bool IsOfModNotInstalled { get; init; }
+    /// <summary>The installed mod its mugshot folder belongs to: the folder can be called something else.</summary>
+    public string? FolderOf { get; init; }
     public string? UnavailableReason => UnavailableReasonText?.Invoke();
     public string? UnavailableMessage => UnavailableMessageText?.Invoke();
 
@@ -265,6 +310,14 @@ public partial class LookTileViewModel : ObservableObject
 
     /// <summary>When its picture was shown, or found missing (null: still loading).</summary>
     internal DateTime? LoadedAt { get; private set; }
+
+    /// <summary>Its "FF" tag, known once its mugshot is looked up.</summary>
+    [ObservableProperty] private FaceFinderTag _faceFinder;
+    [RelayCommand] private void ToggleFaceFinder() => _owner.ToggleFaceFinder(ModName);
+
+    /// <summary>Goes up each time its mugshot is looked up, so an older, slower lookup never puts its mugshot over a newer one's.</summary>
+    private int _lookup;
+    internal bool LookedUp => _lookup > 0;
 
     public LookTileViewModel(NpcChooserViewModel owner, string modName, NpcLook? look, FormKey npc, TileKind kind)
     {
@@ -311,6 +364,16 @@ public partial class LookTileViewModel : ObservableObject
 
     [RelayCommand] private void ToggleFavorite() => _owner.ToggleFavorite(this);
     public void RefreshFavorite() => OnPropertyChanged(nameof(FavoriteMenuText));
+
+    /// <summary>"Hide this mod's faces" isn't there for a face that only still shows because you gave it, or as the NPC's last one.</summary>
+    public bool CanHideMod => !NpcRowViewModel.Hidden.Has(HideAs);
+
+    /// <summary>The mod "Hide this mod's faces" hides.</summary>
+    internal string HideAs => FolderOf ?? ModName;
+    [RelayCommand] private void HideMod() => _owner.HideMod(this);
+
+    /// <summary>Its mod's Nexus number, when it's known.</summary>
+    internal int? NexusId => OnlineLook?.Mod.NexusId ?? PickKeys.NexusIdOf(MissingKey ?? "") ?? (IsOriginal ? null : Look?.Source.Mod.NexusId);
 
     /// <summary>What a click does instead of picking the face for the NPC (Copy faces copies it).</summary>
     public Action<LookTileViewModel>? OnClick { get; init; }
@@ -365,28 +428,39 @@ public partial class LookTileViewModel : ObservableObject
 
     public async Task LoadImageAsync(CancellationToken ct)
     {
+        var lookup = ++_lookup;
+        bool Old() => ct.IsCancellationRequested || lookup != _lookup;
+        LoadedAt = null;
         try
         {
             // Pictures already on disk (your mugshots, saved FaceFinder pictures, earlier renders) show at once:
             // no "Loading...", just the time to read the file.
             var saved = MugshotPath ?? (OnlineLook != null ? _owner.FindSavedOnline(OnlineLook, Npc) : _owner.FindSaved(ModName, Look, Npc));
+            FaceFinder = IsUnavailable ? FaceFinderTag.None : _owner.FaceFinderTagOf(ModName, Look, Npc, saved, IsOnline);
             if (saved != null)
             {
                 LiveText.Set(this, "PictureStatus", () => PictureStatus = "");
-                await ShowAsync(saved, ct);
+                await ShowAsync(saved, Old);
                 return;
+            }
+            if (Image != null)
+            {
+                // The one it had isn't its mugshot anymore.
+                Image = null;
+                ShownFrom = null;
+                LiveText.Set(this, "PictureStatus", () => PictureStatus = NamText.Get("Pick faces / Mugshot loading"));
             }
 
             var task = OnlineLook != null ? _owner.GetOnlinePicture(OnlineLook, Npc) : _owner.GetPicture(ModName, Look, Npc);
             if (!task.IsCompleted) LiveText.OnSave(this, "PictureStatus", () => { if (PictureStatus.Length > 0) PictureStatus = NamText.Get("Pick faces / Mugshot loading"); });
             var path = task.IsCompletedSuccessfully ? task.Result : await task;
-            if (ct.IsCancellationRequested) return;
+            if (Old()) return;
 
             // A FaceFinder picture not saved yet is downloaded when its tile is shown, then saved.
             if (path != null && MugshotService.IsWebPicture(path))
             {
                 var image = await _owner.LoadWebBitmapAsync(path, ct);
-                if (ct.IsCancellationRequested) return;
+                if (Old()) return;
                 Image = image;
                 ShownFrom = image == null ? null : _owner.SavedFrom(path);
                 LoadedAt = DateTime.UtcNow;
@@ -394,7 +468,7 @@ public partial class LookTileViewModel : ObservableObject
                 LiveText.Set(this, "PictureStatus", () => PictureStatus = none ? NamText.Get("Pick faces / No mugshot") : "");
                 return;
             }
-            await ShowAsync(path, ct);
+            await ShowAsync(path, Old);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -404,10 +478,12 @@ public partial class LookTileViewModel : ObservableObject
         }
     }
 
-    private async Task ShowAsync(string? path, CancellationToken ct)
+    private async Task ShowAsync(string? path, Func<bool> old)
     {
         if (path == null)
         {
+            Image = null; // the one it had may be from another mugshot folder
+            ShownFrom = null;
             LoadedAt = DateTime.UtcNow;
             var why = OnlineLook == null ? _owner.WhyNotRendered(ModName, Look, Npc) : NotRendered.No;
             // FaceFinder may still have this face, so nothing is wrong yet.
@@ -424,7 +500,7 @@ public partial class LookTileViewModel : ObservableObject
             return;
         }
         var image = await _owner.LoadBitmapAsync(path);
-        if (ct.IsCancellationRequested) return;
+        if (old()) return;
         Image = image;
         ShownFrom = path;
         LoadedAt = DateTime.UtcNow;
@@ -533,7 +609,12 @@ public partial class NpcChooserViewModel : ObservableObject
     [ObservableProperty] private string _modFilter;
     [ObservableProperty] private bool _hideSingleLook;
     [ObservableProperty] private bool _showGenericNpcs;
-    [ObservableProperty] private bool _showPicksOnly;
+
+    /// <summary>"Picked", "Use for its NPCs" and "Everyone else": the kinds shown (shared with Copy faces' NPC 1 list). One always stays on.</summary>
+    [ObservableProperty] private bool _showPicked;
+    [ObservableProperty] private bool _showUseMod;
+    [ObservableProperty] private bool _showOthers;
+
     [ObservableProperty] private string _genderFilter;
     [ObservableProperty] private string _raceFilter;
     [ObservableProperty] private NpcRowViewModel? _selectedNpc;
@@ -544,16 +625,23 @@ public partial class NpcChooserViewModel : ObservableObject
     /// <summary>The picks this page was made for: they stay its own while NAM changes to another picks profile.</summary>
     private readonly ProfileSelections _selections;
 
+    /// <summary>Where this page's scrollbars, dividers, sizes and folds are kept (see Views.Remember).</summary>
+    public Views.ViewMemory Memory { get; }
+
     public NpcChooserViewModel(MainViewModel main, NpcIndex index)
     {
         _selections = main.Selections;
+        Memory = main.MemoryOf(_selections);
         var lap = System.Diagnostics.Stopwatch.StartNew(); var laps = new List<string>();
         void Lap(string what) { laps.Add($"{what} {lap.Elapsed.TotalSeconds:0.00}"); lap.Restart(); }
         _main = main;
         LiveText.OnSave(this, "filters", RewordFilters);
         LiveText.OnSave(this, "in use", InUseChanged);
         var settings = main.Settings;
-        NpcRowViewModel.HideNotInstalled = settings.UseFaceFinder && settings.HideNotInstalled;
+        var pages = _selections.Pages;
+        NpcRowViewModel.HideNotInstalled = settings.HideNotInstalled;
+        ReadHiddenMods();
+        ReadNoFaceFinderMods();
         var saved = _selections.Choices;
         foreach (var entry in index.Npcs)
         {
@@ -568,13 +656,16 @@ public partial class NpcChooserViewModel : ObservableObject
         AddNotInstalledNpcs(index);
         Lap("AddNotInstalledNpcs");
         _index = index;
-        _hideDisabled = settings.HideDisabledNpcs;
-        _hidePicked = settings.HidePickedNpcs;
+        _hideDisabled = pages.HideDisabledNpcs;
+        pages.ReadOldTicks(); // Copy faces' NPC 2 list reads its own after this page is made
+        _showPicked = pages.ShowPicked == true;
+        _showUseMod = pages.ShowUseMod == true;
+        _showOthers = pages.ShowOthers == true;
         FillModFilters();
         Lap("FillModFilters");
         AddRaces();
         Lap("AddRaces");
-        if (main.Catalog != null) AddOnlineLooks(main.Catalog);
+        if (main.Catalog != null && settings.UseFaceFinder) AddOnlineLooks(main.Catalog);
         Lap("AddOnlineLooks");
         RestoreCopiesAndNames();
         Lap("RestoreCopiesAndNames");
@@ -585,14 +676,13 @@ public partial class NpcChooserViewModel : ObservableObject
         ClearOldModPicks();
         Lap("ClearOldModPicks");
 
-        _searchText = settings.NpcSearch;
-        _modFilter = settings.NpcModFilter is { } f && ModFilters.Contains(f) ? f : AllModsFilter;
-        _hideSingleLook = settings.HideSingleLookNpcs;
-        _showGenericNpcs = settings.ShowGenericNpcs;
-        _showPicksOnly = settings.ShowPicksOnly = settings.ShowPicksOnly && !_hidePicked; // never both
-        _genderFilter = GenderFilterOrAll(settings.NpcGenderFilter);
-        _raceFilter = RaceFilterOrAll(settings.NpcRaceFilter);
-        _pictureSize = Math.Clamp(settings.PictureSize, 120, 400);
+        _searchText = pages.NpcSearch;
+        _modFilter = pages.NpcModFilter is { } f && ModFilters.Contains(f) ? f : AllModsFilter;
+        _hideSingleLook = pages.HideSingleLookNpcs;
+        _showGenericNpcs = pages.ShowGenericNpcs;
+        _genderFilter = GenderFilterOrAll(pages.NpcGenderFilter);
+        _raceFilter = RaceFilterOrAll(pages.NpcRaceFilter);
+        _pictureSize = Math.Clamp(Memory.Number(ViewState.FaceMugshots) ?? 230, 120, 400);
 
         View = CollectionViewSource.GetDefaultView(Rows);
         View.Filter = Filter;
@@ -601,8 +691,11 @@ public partial class NpcChooserViewModel : ObservableObject
             list.CustomSort = Comparer<object>.Create((a, b) =>
                 StringComparer.CurrentCultureIgnoreCase.Compare(((NpcRowViewModel)a).DisplayName, ((NpcRowViewModel)b).DisplayName));
         var last = _selections.LastSelectedNpc;
-        SelectedNpc = View.Cast<NpcRowViewModel>().FirstOrDefault(r => string.Equals(r.Entry.FormKey.ToString(), last, StringComparison.OrdinalIgnoreCase))
+        // Whatever the search and filters are: nothing hides the NPC you have selected.
+        SelectedNpc = Rows.FirstOrDefault(r => string.Equals(r.Entry.FormKey.ToString(), last, StringComparison.OrdinalIgnoreCase)
+                                               && Matches(r, "", AllModsFilter, hideSingleLook: false, hideDisabled: false))
                       ?? View.Cast<NpcRowViewModel>().FirstOrDefault();
+        _selectedElsewhere = false;
         Lap("view+select");
         UpdateSummary();
         Lap("UpdateSummary");
@@ -618,17 +711,18 @@ public partial class NpcChooserViewModel : ObservableObject
     private bool Filter(object o) => o is NpcRowViewModel r && (r == SelectedNpc || MatchesFilters(r));
 
     private bool MatchesFilters(NpcRowViewModel r) => Matches(r, SearchText, ModFilter, HideSingleLook, HideDisabled,
-        ShowPicksOnly, HidePicked, gender: GenderFilter, race: RaceFilter, showGeneric: ShowGenericNpcs);
+        ShowPicked, ShowUseMod, ShowOthers, gender: GenderFilter, race: RaceFilter, showGeneric: ShowGenericNpcs);
 
     /// <summary>
     /// Whether an NPC list with this search and these filters shows the NPC: it must pass every one of them, and none lets
-    /// through an NPC another one hides. <paramref name="picksOnly"/>: only NPCs whose
-    /// face was picked in Pick faces or comes from a "Use for its NPCs" mod, and with <paramref name="withCopies"/> also those a face was copied onto.
-    /// <paramref name="hidePicked"/>: exactly those NPCs are hidden. <paramref name="hideUsed"/>: NPCs with no free face are hidden.
+    /// through an NPC another one hides.
+    /// <paramref name="showPicked"/>: amber NPCs show, whose face was picked in Pick faces, and with <paramref name="withCopies"/> also those a face was copied onto.
+    /// <paramref name="showUseMod"/>: teal NPCs show, whose face comes from a "Use for its NPCs" mod (one with a copied face is amber in Copy faces, never both).
+    /// <paramref name="showOthers"/>: all other NPCs show. <paramref name="hideUsed"/>: NPCs with no free face are hidden.
     /// <paramref name="gender"/> and <paramref name="race"/>: the NPC's own, before any face copy.
     /// </summary>
     public static bool Matches(NpcRowViewModel r, string search, string modFilter, bool hideSingleLook, bool hideDisabled,
-        bool picksOnly = false, bool hidePicked = false, bool withCopies = false, string? gender = null, string? race = null, bool showGeneric = true, bool withSources = false, bool hideUsed = false)
+        bool showPicked = true, bool showUseMod = true, bool showOthers = true, bool withCopies = false, string? gender = null, string? race = null, bool showGeneric = true, bool withSources = false, bool hideUsed = false)
     {
         // An NPC that isn't in the game only shows as a face to copy, except one a disabled mod adds: it's listed like the rest.
         if (r.Entry.OnlyToCopy && !withSources && !r.Entry.FromDisabledMod && !r.Entry.NotInstalled) return false;
@@ -636,9 +730,10 @@ public partial class NpcChooserViewModel : ObservableObject
         if (hideDisabled && r.Entry.FromDisabledMod) return false;
         // Generic NPCs (not named characters) only show when asked for.
         if (!showGeneric && !r.Entry.IsNamed) return false;
-        // Picked: an amber or teal face (or, in Copy faces, a face copied onto it).
-        var picked = r.IsPicked || r.IsTeal || (withCopies && r.HasCopy);
-        if (picksOnly && !picked || hidePicked && picked) return false;
+        // As the lists color them. Amber: picked (or, in Copy faces, a face copied onto it). Teal: from a "Use for its NPCs" mod.
+        var amber = r.IsPicked || (withCopies && r.HasCopy);
+        var teal = r.IsTeal && !amber;
+        if (!(amber ? showPicked : teal ? showUseMod : showOthers)) return false;
         if (hideUsed && !r.HasFreeFace) return false;
         if (gender == MaleFilter && r.Entry.IsFemale || gender == FemaleFilter && !r.Entry.IsFemale) return false;
         if (race != null && race != AllRacesFilter && !string.Equals(r.Entry.Race, race, StringComparison.CurrentCultureIgnoreCase)) return false;
@@ -700,19 +795,19 @@ public partial class NpcChooserViewModel : ObservableObject
     }
 
     private void FillRaces() => FillRaces(RaceFilters,
-        r => r == SelectedNpc || Matches(r, SearchText, ModFilter, HideSingleLook, HideDisabled, ShowPicksOnly, HidePicked, gender: GenderFilter, showGeneric: ShowGenericNpcs), RaceFilter);
+        r => r == SelectedNpc || Matches(r, SearchText, ModFilter, HideSingleLook, HideDisabled, ShowPicked, ShowUseMod, ShowOthers, gender: GenderFilter, showGeneric: ShowGenericNpcs), RaceFilter);
 
     partial void OnSearchTextChanged(string value)
     {
         RefreshLists();
-        _main.Settings.NpcSearch = value;
+        _selections.Pages.NpcSearch = value;
         _main.SaveSettingsSoon();
     }
 
     partial void OnModFilterChanged(string value)
     {
         RefreshLists();
-        _main.Settings.NpcModFilter = value;
+        _selections.Pages.NpcModFilter = value;
         _main.SaveSettings();
     }
 
@@ -749,54 +844,56 @@ public partial class NpcChooserViewModel : ObservableObject
         FillModFilters();
         ModFilter = ModFilters.Contains(current) ? current : AllModsFilter; // a disabled mod picked there goes
         RefreshLists();
-        _main.Settings.HideDisabledNpcs = value;
+        _selections.Pages.HideDisabledNpcs = value;
         _main.SaveSettings();
     }
 
-    /// <summary>"Hide picked" (shared with Copy faces' NPC 1 list): NPCs with an amber or teal face are hidden.</summary>
-    [ObservableProperty] private bool _hidePicked;
+    partial void OnShowPickedChanged(bool value) => ShowKinds();
+    partial void OnShowUseModChanged(bool value) => ShowKinds();
+    partial void OnShowOthersChanged(bool value) => ShowKinds();
 
-    partial void OnHidePickedChanged(bool value)
+    private void ShowKinds()
     {
-        if (value && ShowPicksOnly) ShowPicksOnly = false; // opposites: ticking one unticks the other (and redraws)
-        else RefreshLists();
-        _main.Settings.HidePickedNpcs = value;
+        var pages = _selections.Pages;
+        // The last one can't be unticked: the list would be empty. What was on is put back, before anything is redrawn or saved.
+        if (!ShowPicked && !ShowUseMod && !ShowOthers)
+        {
+            if (pages.ShowPicked == true) ShowPicked = true;
+            else if (pages.ShowUseMod == true) ShowUseMod = true;
+            else ShowOthers = true;
+            return;
+        }
+        if ((pages.ShowPicked, pages.ShowUseMod, pages.ShowOthers) == (ShowPicked, ShowUseMod, ShowOthers)) return;
+        (pages.ShowPicked, pages.ShowUseMod, pages.ShowOthers) = (ShowPicked, ShowUseMod, ShowOthers);
+        RefreshLists();
         _main.SaveSettings();
     }
 
     partial void OnShowGenericNpcsChanged(bool value)
     {
         RefreshLists();
-        _main.Settings.ShowGenericNpcs = value;
+        _selections.Pages.ShowGenericNpcs = value;
         _main.SaveSettings();
     }
 
     partial void OnHideSingleLookChanged(bool value)
     {
         RefreshLists();
-        _main.Settings.HideSingleLookNpcs = value;
-        _main.SaveSettings();
-    }
-
-    partial void OnShowPicksOnlyChanged(bool value)
-    {
-        if (value && HidePicked) HidePicked = false;
-        else RefreshLists();
-        _main.Settings.ShowPicksOnly = value;
+        _selections.Pages.HideSingleLookNpcs = value;
         _main.SaveSettings();
     }
 
     partial void OnGenderFilterChanged(string value)
     {
         RefreshLists();
-        _main.Settings.NpcGenderFilter = SavedGender(value);
+        _selections.Pages.NpcGenderFilter = SavedGender(value);
         _main.SaveSettings();
     }
 
     partial void OnRaceFilterChanged(string value)
     {
         RefreshLists();
-        _main.Settings.NpcRaceFilter = value;
+        _selections.Pages.NpcRaceFilter = value;
         _main.SaveSettings();
     }
 
@@ -821,32 +918,17 @@ public partial class NpcChooserViewModel : ObservableObject
     /// <summary>A pick or copy changed (Copy faces' NPC 2 list follows it too).</summary>
     public event Action? PicksChanged;
 
-    /// <summary>Lists that show picks only show the NPCs picked now.</summary>
+    /// <summary>Lists that leave out a kind of NPC show the ones that are of the others now.</summary>
     private void OnPicksChanged()
     {
         UpdateCopySources();
-        if ((ShowPicksOnly || HidePicked) && View != null) RefreshLists();
+        if (!(ShowPicked && ShowUseMod && ShowOthers) && View != null) RefreshLists();
         PicksChanged?.Invoke();
-    }
-
-    /// <summary>The NPC list's width (the divider you drag), kept.</summary>
-    public GridLength ListWidth
-    {
-        get => new(Math.Max(240, _main.Settings.NpcListWidth));
-        set { _main.Settings.NpcListWidth = value.Value; _main.SaveSettingsSoon(); }
-    }
-
-    /// <summary>How far down the NPC list is scrolled, kept.</summary>
-    public double ListScroll
-    {
-        get => _main.Settings.NpcListScroll;
-        set { _main.Settings.NpcListScroll = value; _main.SaveSettingsSoon(); }
     }
 
     partial void OnPictureSizeChanged(double value)
     {
-        _main.Settings.PictureSize = value;
-        _main.SaveSettingsSoon();
+        Memory.Set(ViewState.FaceMugshots, value);
     }
 
     partial void OnSelectedNpcChanged(NpcRowViewModel? oldValue, NpcRowViewModel? newValue)
@@ -863,9 +945,20 @@ public partial class NpcChooserViewModel : ObservableObject
         InUseChanged();
         ResetPickCommand.NotifyCanExecuteChanged();
         RemoveCopyCommand.NotifyCanExecuteChanged();
+        _selectedElsewhere = true;
         if (value == null) return;
         _selections.LastSelectedNpc = value.Entry.FormKey.ToString();
         _main.SaveSettingsSoon();
+    }
+
+    private bool _selectedElsewhere;
+
+    /// <summary>The NPC was selected on another page since Pick faces' list last showed it: the list goes to it (once). Otherwise it stays where you scrolled it.</summary>
+    public bool TakeSelectedElsewhere()
+    {
+        var elsewhere = _selectedElsewhere;
+        _selectedElsewhere = false;
+        return elsewhere;
     }
 
     /// <summary>
@@ -951,6 +1044,9 @@ public partial class NpcChooserViewModel : ObservableObject
         catch (Exception failure) { Core.Logging.NamLog.Failed(failure); return null; }
     }
 
+    /// <summary>FaceFinder's faces are in the lists (they were made while "Use FaceFinder" was on, or it was turned on since).</summary>
+    public bool HasFaceFinder { get; private set; }
+
     /// <summary>After FaceFinder's list is downloaded: adds its faces and shows them.</summary>
     public void ApplyCatalog(FaceFinderCatalog catalog)
     {
@@ -963,6 +1059,7 @@ public partial class NpcChooserViewModel : ObservableObject
         _bitmapOrder.Clear();
         RefreshLists();
         ShowTiles(SelectedNpc);
+        LoadTiles(OnOtherPages().Where(t => t.LookedUp).ToList(), CancellationToken.None);
         UpdateSummary();
         SaveChoices();
         _main.Favorites?.Reload(); // FaceFinder faces of mods installed since move to their real face
@@ -983,6 +1080,7 @@ public partial class NpcChooserViewModel : ObservableObject
     /// </summary>
     private void AddOnlineLooks(FaceFinderCatalog catalog)
     {
+        HasFaceFinder = true;
         var setup = _main.Setup!;
         var installed = setup.AllMods;
         var findInstalled = FaceFinderCatalog.InstalledModFinder(installed);
@@ -1152,14 +1250,72 @@ public partial class NpcChooserViewModel : ObservableObject
         LiveText.Set(this, "PictureProgress", () => PictureProgress = NamText.Get("Pick faces / Rendering", ("number", _picturesDone.ToString("N0")), ("count", _picturesTotal.ToString("N0"))));
     }
 
-    /// <summary>"Hide mods not installed" (or "Use FaceFinder") changed: shows or hides FaceFinder faces of mods you don't have.</summary>
+    /// <summary>"Hide mods not installed" (or "Use FaceFinder") changed: shows or hides the faces and mugshots of mods you don't have.</summary>
     public void RefreshNotInstalled()
     {
-        NpcRowViewModel.HideNotInstalled = _main.Settings.UseFaceFinder && _main.Settings.HideNotInstalled;
+        NpcRowViewModel.HideNotInstalled = _main.Settings.HideNotInstalled;
         foreach (var row in Rows) row.RefreshLookCount();
         RefreshLists();
         ShowTiles(SelectedNpc);
     }
+
+    private void ReadHiddenMods()
+    {
+        var installed = (_main.Setup?.AllMods ?? []).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        NpcRowViewModel.Hidden = _selections.HiddenMods.Count == 0 ? HiddenMods.None
+            : new(_selections.HiddenMods, m => _selections.KnownModIds.TryGetValue(m, out var id) ? id : null, _main.Mugshots.MugshotFolderOf, installed.Contains);
+    }
+
+    /// <summary>Right-click "Hide this mod's faces": the mod's faces don't show in Pick faces and Copy faces, until you unhide it in Settings.</summary>
+    public void HideMod(LookTileViewModel tile)
+    {
+        var mod = tile.HideAs;
+        if (_selections.HiddenMods.Contains(mod, StringComparer.OrdinalIgnoreCase)) return;
+        _selections.HiddenMods.Add(mod);
+        // Also for one that isn't installed: it stays hidden once you install it, whatever its folder is called.
+        if (tile.NexusId is { } id) _selections.KnownModIds.TryAdd(mod, id);
+        HiddenModsChanged($"You hid the faces of \"{mod}\".");
+    }
+
+    /// <summary>Settings, "Unhide": the mod's faces show again.</summary>
+    public void UnhideMod(string mod)
+    {
+        _selections.HiddenMods.RemoveAll(m => string.Equals(m, mod, StringComparison.OrdinalIgnoreCase));
+        HiddenModsChanged($"You unhid the faces of \"{mod}\".");
+    }
+
+    private void HiddenModsChanged(string log)
+    {
+        Core.Logging.NamLog.Write(log);
+        ReadHiddenMods();
+        foreach (var row in Rows) row.RefreshLookCount();
+        RefreshLists();
+        ShowTiles(SelectedNpc);
+        _main.CopyFaces?.RefreshFaces();
+        _main.SaveSettings();
+    }
+
+    private void ReadNoFaceFinderMods() => _main.Mugshots.WithoutFaceFinder = _selections.NoFaceFinderMods.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    public FaceFinderTag FaceFinderTagOf(string modName, NpcLook? look, FormKey npc, string? saved, bool online) => _main.Mugshots.TagOf(modName, look, npc, saved, online);
+
+    /// <summary>A click on the "FF" tag: the mod's faces show the renderer's mugshots instead of FaceFinder's, or FaceFinder's again.</summary>
+    public void ToggleFaceFinder(string mod)
+    {
+        var on = _selections.NoFaceFinderMods.RemoveAll(m => string.Equals(m, mod, StringComparison.OrdinalIgnoreCase)) > 0;
+        if (!on) _selections.NoFaceFinderMods.Add(mod);
+        Core.Logging.NamLog.Write($"You turned FaceFinder's mugshots {(on ? "on" : "off")} for \"{mod}\".");
+        ReadNoFaceFinderMods();
+        foreach (var key in _pictures.Keys.Where(k => string.Equals(k.Item2, mod, StringComparison.OrdinalIgnoreCase)).ToList()) _pictures.TryRemove(key, out _);
+        // Where they are: the lists stay scrolled.
+        LoadTiles(Tiles.Concat(OnOtherPages()).Where(t => t.LookedUp && string.Equals(t.ModName, mod, StringComparison.OrdinalIgnoreCase)).ToList(), CancellationToken.None);
+        if (_main.Settings.RenderAllNpcs) StartPictureJob(); // the mod's other faces need one from the renderer now, or don't anymore
+        _main.SaveSettings();
+    }
+
+    /// <summary>The faces on the pages that are open besides this one. (Summary looks its own up again when you open it.)</summary>
+    private IEnumerable<LookTileViewModel> OnOtherPages() =>
+        (_main.ModPicker?.Faces ?? []).Concat(_main.CopyFaces?.Tiles ?? []).Concat(_main.Favorites?.Items.Select(f => f.Tile) ?? []);
 
     /// <summary>"Render all NPCs" changed: starts or stops rendering in the background.</summary>
     public void RestartPictureJob() => StartPictureJob();
@@ -1205,7 +1361,7 @@ public partial class NpcChooserViewModel : ObservableObject
         // Left out: what's on its own line, the same thing again, and on-screen wording (a badge's or menu's text, which
         // NAM keeps even where it isn't shown): the values behind it are written.
         string[] wording = ["FaceFiles.HasNif", "FaceFiles.HasDds", "FaceFiles.IsFace", "NpcLook.FaceNpc", "NpcLook.ModName",
-            "LookTileViewModel.InUseLabel", "LookTileViewModel.FavoriteMenuText", "LookTileViewModel.ToolTip", "LookTileViewModel.Caption",
+            "LookTileViewModel.InUseLabel", "LookTileViewModel.FavoriteMenuText", "LookTileViewModel.FaceFinder", "LookTileViewModel.ToolTip", "LookTileViewModel.Caption",
             "LookTileViewModel.PictureStatus", "LookTileViewModel.PictureStatusHover", "LookTileViewModel.Npc", "LookTileViewModel.Key", "NpcRowViewModel.CopyBarText",
             "NpcRowViewModel.LookCountText", "NpcRowViewModel.Details", "NpcRowViewModel.ChoiceText", "NpcRowViewModel.DisplayName"];
         var lines = new List<string>
@@ -1221,7 +1377,7 @@ public partial class NpcChooserViewModel : ObservableObject
             var tile = Tiles.FirstOrDefault(t => t.Look == look);
             lines.Add($"  Face from {look.ModName} ({(look.Faces.HasNif ? ranking.Why(look) : "no face mesh")}): " +
                       Core.Logging.Describe.Of(look, [nameof(NpcLook.Source), nameof(NpcLook.Npc), .. wording]) +
-                      (tile == null ? " | no tile" : " | tile: " + Tile(tile)));
+                      (tile == null ? NpcRowViewModel.Hidden.Has(look.ModName) ? " | no tile: you hid this mod's faces" : " | no tile" : " | tile: " + Tile(tile)));
         }
         foreach (var tile in Tiles.Where(t => t.Look == null || !row.Entry.Looks.Contains(t.Look)))
             lines.Add($"  Tile \"{tile.Caption}\" ({tile.ModName}): " + Tile(tile));
@@ -1271,13 +1427,20 @@ public partial class NpcChooserViewModel : ObservableObject
 
     /// <summary>
     /// The tiles of an NPC's faces, with the one of <paramref name="chosen"/> (a pick key) selected (none when null).
-    /// A click picks the face for the NPC, or runs <paramref name="onClick"/> when given.
+    /// A click picks the face for the NPC, or runs <paramref name="onClick"/> when given. Faces of hidden mods are left out,
+    /// but never the chosen one: it was given (Pick faces, without <paramref name="onClick"/>, also passes the face an NPC you
+    /// set nothing for has in game; <see cref="NpcRowViewModel.HiddenFaces"/> tells those apart).
     /// </summary>
     public List<LookTileViewModel> MakeTiles(NpcRowViewModel row, string? chosen, Action<LookTileViewModel>? onClick)
     {
         var tiles = new List<LookTileViewModel>();
         var entry = row.Entry;
-        foreach (var look in entry.Looks)
+        var hidden = row.HiddenFaces();
+        // An NPC a mod you don't have adds: its own face is that mod's face, "Not installed" (its original is that face).
+        var ownFace = OwnFaceKey(row);
+        if (ownFace != null && chosen?.Length == 0) chosen = ownFace;
+        bool Hides(string key) => hidden.Contains(row.Same(key)) && !(onClick != null && chosen != null && row.Same(chosen) == row.Same(key));
+        foreach (var look in entry.Looks.Where(l => !Hides(l.ModName)))
         {
             bool own = entry.OriginalIsLook && look == entry.Original;
             tiles.Add(new LookTileViewModel(this, look.ModName, look, entry.FormKey, TileKind.Look)
@@ -1288,12 +1451,9 @@ public partial class NpcChooserViewModel : ObservableObject
                 OnClick = onClick,
             });
         }
-        // An NPC a mod you don't have adds: its own face is that mod's face, "Not installed" (its original is that face).
-        var ownFace = OwnFaceKey(row);
-        if (ownFace != null && chosen?.Length == 0) chosen = ownFace;
-        if (!entry.OriginalIsLook && ownFace == null)
+        if (!entry.OriginalIsLook && ownFace == null && !Hides(""))
             tiles.Add(OriginalTile(row, chosen, onClick));
-        foreach (var online in row.Online.Where(o => !NpcRowViewModel.HideNotInstalled || o.ChoiceKey == row.ChosenMod || o.ChoiceKey == chosen || o.ChoiceKey == ownFace))
+        foreach (var online in row.Online.Where(o => !NpcRowViewModel.HideNotInstalled || o.ChoiceKey == row.ChosenMod || o.ChoiceKey == chosen || o.ChoiceKey == ownFace).Where(o => !Hides(o.ChoiceKey)))
             tiles.Add(new LookTileViewModel(this, online.Mod.Name, null, entry.FormKey, TileKind.Online)
             {
                 OnlineLook = online,
@@ -1305,7 +1465,7 @@ public partial class NpcChooserViewModel : ObservableObject
         // The picked face of a mod that isn't installed anymore stays, amber "Not installed", with its mugshot if you
         // have one (instead of a red tile for that mugshot).
         var missing = new List<string>();
-        if (ownFace != null && OnlineLook.ModIdOf(ownFace) == null) missing.Add(ownFace);
+        if (ownFace != null && OnlineLook.ModIdOf(ownFace) == null && !Hides(ownFace)) missing.Add(ownFace);
         if (chosen != null && chosen != ownFace && OnlineLook.ModIdOf(chosen) == null && PickKeys.IsMissing(chosen, entry.Looks)) missing.Add(chosen);
         foreach (var key in missing)
         {
@@ -1324,7 +1484,8 @@ public partial class NpcChooserViewModel : ObservableObject
                 Row = row,
             });
         }
-        tiles.AddRange(unavailable);
+        // Hidden only now: a picked face above still uses its mugshot.
+        tiles.AddRange(unavailable.Where(t => (!NpcRowViewModel.HideNotInstalled || !t.IsOfModNotInstalled) && !NpcRowViewModel.Hidden.HasFolder(t.ModName)));
         return tiles;
     }
 
@@ -1433,6 +1594,8 @@ public partial class NpcChooserViewModel : ObservableObject
                 Row = row,
                 UnavailableReasonText = reason,
                 UnavailableMessageText = message,
+                IsOfModNotInstalled = mod == null,
+                FolderOf = mod,
                 OnClick = onClick,
             };
         }
@@ -1445,7 +1608,7 @@ public partial class NpcChooserViewModel : ObservableObject
     /// <summary>Faces on show say "Add to favorites" or "Remove from favorites" as they are now.</summary>
     public void RefreshFavoriteMenus()
     {
-        foreach (var tile in Tiles.Concat(_main.CopyFaces?.Tiles ?? [])) tile.RefreshFavorite();
+        foreach (var tile in Tiles.Concat(_main.CopyFaces?.Tiles ?? []).Concat(_main.ModPicker?.Faces ?? [])) tile.RefreshFavorite();
     }
 
     /// <summary>A face by pick key, moved to the installed mod's face when it's a FaceFinder face of a mod installed since.</summary>
@@ -1459,8 +1622,8 @@ public partial class NpcChooserViewModel : ObservableObject
         ModFilter = AllModsFilter;
         GenderFilter = AllGendersFilter;
         RaceFilter = AllRacesFilter;
-        ShowPicksOnly = false;
-        if (!View.Cast<NpcRowViewModel>().Contains(row)) { HideSingleLook = false; HideDisabled = false; HidePicked = false; ShowGenericNpcs = true; }
+        ShowPicked = ShowUseMod = ShowOthers = true;
+        if (!View.Cast<NpcRowViewModel>().Contains(row)) { HideSingleLook = false; HideDisabled = false; ShowGenericNpcs = true; }
     }
 
     /// <summary>
@@ -1501,11 +1664,13 @@ public partial class NpcChooserViewModel : ObservableObject
             ScrollToSelectedRequested?.Invoke();
             return;
         }
-        var wasOnline = SelectedNpc.ChosenOnline != null;
+        // The face it had only showed because the NPC had it: it hides now.
+        var hides = NpcRowViewModel.HideNotInstalled && (SelectedNpc.ChosenOnline != null || SelectedNpc.IsMissingPick);
         SetPick(SelectedNpc, tile.Key);
         foreach (var t in Tiles) t.IsSelected = t == tile;
         UpdateBorders(SelectedNpc);
-        if (wasOnline && NpcRowViewModel.HideNotInstalled) ShowTiles(SelectedNpc); // the face picked before hides now
+        var hidden = SelectedNpc.HiddenFaces();
+        if (hides || Tiles.Any(t => hidden.Contains(SelectedNpc.Same(t.Key)))) ShowTiles(SelectedNpc);
         UpdateSummary();
         SaveChoices();
         OnPicksChanged();
@@ -1649,11 +1814,19 @@ public partial class NpcChooserViewModel : ObservableObject
         var settings = _main.Settings;
         Directory.CreateDirectory(settings.EffectiveMugshotsFolder);
         var dialog = new OpenFolderDialog { Title = ColorText.Plain(NamText.Get("Pick faces · pop-ups / Mugshot folder (window title)", ("mod", modName))), InitialDirectory = settings.EffectiveMugshotsFolder };
-        if (dialog.ShowDialog() != true) return;
-        settings.MugshotFolderLinks[modName] = Path.GetFileName(dialog.FolderName);
+        if (dialog.ShowDialog() == true) UseMugshotFolder(modName, Path.GetFileName(dialog.FolderName));
+    }
+
+    /// <summary>The mod's mugshots are in this folder of your mugshots folder from now on.</summary>
+    public void UseMugshotFolder(string modName, string folder)
+    {
+        _main.Settings.MugshotFolderLinks[modName] = folder;
         _main.SaveSettings();
         foreach (var key in _pictures.Keys.Where(k => k.Item2 == modName).ToList()) _pictures.TryRemove(key, out _);
         ShowTiles(SelectedNpc);
+        // The mod's faces on the other pages and in favorites get their new mugshots where they are (lists stay scrolled).
+        LoadTiles(_tracked.Select(w => w.TryGetTarget(out var tile) ? tile : null).OfType<LookTileViewModel>()
+            .Where(t => t.LoadedAt != null && string.Equals(t.ModName, modName, StringComparison.OrdinalIgnoreCase)).ToList(), CancellationToken.None);
     }
 
     internal static string SummaryText(int picked) => picked == 1 ? NamText.Get("Pick faces / 1 face picked") : NamText.Get("Pick faces / Faces picked", ("count", picked.ToString("N0")));
@@ -1720,8 +1893,6 @@ public partial class NpcChooserViewModel : ObservableObject
                 EditorId = e.EditorId, IsFemale = e.IsFemale, IsNamed = e.IsNamed, Race = e.Race,
             };
         }
-        foreach (var mod in s.UseMods.Concat(s.DontUseMods))
-            if (!s.KnownModIds.ContainsKey(mod) && Mods().TryGetValue(mod, out var info) && info.NexusId is { } id) s.KnownModIds[mod] = id;
     }
 
     /// <summary>The NPCs you set something for in any step: picks, copies (both NPCs), names, favorites.</summary>

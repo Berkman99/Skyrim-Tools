@@ -58,6 +58,8 @@ add_library(${PROJECT_NAME} SHARED
     src/PCH.h
     src/Files/Archive.cpp
     src/Files/Archive.h
+    src/Files/MeshNames.cpp
+    src/Files/MeshNames.h
     src/Files/Redirect.cpp
     src/Files/Redirect.h
     src/Files/PatchFiles.cpp
@@ -66,9 +68,16 @@ add_library(${PROJECT_NAME} SHARED
     src/Files/Trim.h
     src/Log/Checks.cpp
     src/Log/Checks.h
+    src/Log/Crash.cpp
+    src/Log/Crash.h
+    src/Log/CrashCatch.cpp
+    src/Log/CrashCatch.h
+    src/Log/CrashCause.h
     src/Log/Hooks.cpp
     src/Log/Hooks.h
     src/Log/FileSink.cpp
+    src/Log/FaceParts.h
+    src/Log/MeshFile.h
     src/Log/Record.cpp
     src/Log/Record.h
     src/Log/Trail.cpp
@@ -77,12 +86,17 @@ add_library(${PROJECT_NAME} SHARED
     src/Log/Trail.h
     src/Picks/Forms.cpp
     src/Picks/Forms.h
+    src/Picks/KidBodies.cpp
+    src/Picks/KidBodies.h
     src/Picks/List.cpp
     src/Picks/List.h
     src/Picks/Looks.cpp
     src/Picks/Looks.h
     src/Picks/Picks.cpp
     src/Picks/Picks.h
+    src/Picks/Skeletons.cpp
+    src/Picks/Skeletons.h
+    src/Picks/SkinEdges.h
     src/Picks/Voices.cpp
     src/Picks/Voices.h
 )

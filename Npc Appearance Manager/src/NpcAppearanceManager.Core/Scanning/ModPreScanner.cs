@@ -47,6 +47,9 @@ public static class ModPreScanner
 
         Parallel.ForEach(folders, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct }, mod =>
         {
+            // Read here, a few mods at a time in the background: matching your mods with FaceFinder's asks for every one,
+            // on the window's thread, which froze it for as long as the disk took (15 s for 2,600 mods after a restart).
+            _ = mod.NexusId;
             if (mod.TopLevelFiles.Any(OutputMarker.IsMarkerFile)) return;
             results.Add(ScanOne(mod, setup));
             var n = Interlocked.Increment(ref done);

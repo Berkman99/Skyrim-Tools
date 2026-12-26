@@ -3,6 +3,7 @@
 #include "Picks/Picks.h"
 #include "Log/Record.h"
 #include "Log/Checks.h"
+#include "Log/FaceParts.h"
 #include "Log/Hooks.h"
 #include "Log/Watch.h"
 
@@ -11,6 +12,8 @@
 #include "Picks/Forms.h"
 #include "Picks/List.h"
 #include "Picks/Looks.h"
+#include "Picks/KidBodies.h"
+#include "Picks/Skeletons.h"
 #include "Picks/Voices.h"
 
 #include <condition_variable>
@@ -26,6 +29,26 @@ namespace NAM::Picks
         // Read once when the game has loaded its plugins; the main thread only uses them afterwards.
         std::vector<Looks::Look>                               g_looks;
         std::unordered_map<RE::TESNPC*, const Looks::Look*> g_byNpc;
+
+        // The look NAM gives an NPC in the world: its own, or, for one the game spawned from a list (a bandit, a Dawnguard:
+        // a copy made while the game runs, or an NPC drawn with its template's face), the look of the NPC whose face it wears.
+        const Looks::Look* LookFor(const RE::Actor* a_actor)
+        {
+            auto* npc = a_actor ? const_cast<RE::Actor*>(a_actor)->GetActorBase() : nullptr;
+            if (const auto own = npc ? g_byNpc.find(npc) : g_byNpc.end(); own != g_byNpc.end()) {
+                return own->second;
+            }
+            for (int depth = 0; npc && depth < 16; ++depth) {
+                auto* wears = npc->faceNPC;
+                if (!wears || wears == npc) break;
+                npc = wears;
+                if (const auto found = g_byNpc.find(npc); found != g_byNpc.end()) {
+                    const auto& look = *found->second;
+                    return look.setHeadParts || !look.faceMesh.empty() ? &look : nullptr;  // a rename alone isn't a face
+                }
+            }
+            return nullptr;
+        }
 
         // A picked NPC's record that no longer has what NAM gave it, in NAM.log: when (a save loaded, it came into view,
         // right after NAM gave it) and which values. Each different finding once per game start.
@@ -77,7 +100,7 @@ namespace NAM::Picks
                     continue;
                 }
                 const auto* model = arma->bipedModels[sex].GetModel();
-                pieces += std::format(" [{:08X} race {} model {}]", arma->GetFormID(), arma->IsValidRace(race) ? "ok" : "NO", model && *model ? "yes" : "NO");
+                pieces += std::format(" [{:08X} race {} model {}]", arma->GetFormID(), Looks::Fits(arma, race) ? "ok" : "NO", model && *model ? "yes" : "NO");
             }
             SKSE::log::info("{:08X}: wears skin {:08X} (race {:08X}, base race {:08X}, opposite-gender animations {}):{}", base->GetFormID(),
                 skin->GetFormID(), race ? race->GetFormID() : 0, base->race ? base->race->GetFormID() : 0,
@@ -90,8 +113,8 @@ namespace NAM::Picks
             if (!a_actor || !a_actor->Get3D()) {
                 return;
             }
-            const auto it = g_byNpc.find(a_actor->GetActorBase());
-            if (it == g_byNpc.end() || !it->second->sexChanged) {
+            const auto* look = LookFor(a_actor);
+            if (!look || !look->sexChanged) {
                 a_actor->Update3DModel();
                 return;
             }
@@ -219,8 +242,8 @@ namespace NAM::Picks
             SKSE::GetTaskInterface()->AddTask([a_handle, a_wait] {
                 auto        actor = a_handle.get();
                 auto*       npc = actor ? actor->GetActorBase() : nullptr;
-                const auto  found = npc ? g_byNpc.find(npc) : g_byNpc.end();
-                const bool  picked = found != g_byNpc.end() && !found->second->paintOverlays.empty();
+                const auto* given = LookFor(actor.get());
+                const bool  picked = given && !given->paintOverlays.empty();
                 const auto  leftOut = npc && !g_leftOutChecked.contains(npc->GetFormID()) ? Files::PatchFiles::LeftOutOverlays(npc->GetFormID()) : std::vector<Files::Trim::Overlay>{};
                 if (!npc || (!picked && leftOut.empty() && !g_staleOverlays.contains(npc->GetFormID()))) {
                     return;
@@ -254,8 +277,8 @@ namespace NAM::Picks
                     if (!leftOut.empty()) {
                         g_leftOutChecked.insert(base->GetFormID());
                         std::set<std::string> painted;
-                        if (found != g_byNpc.end()) {
-                            for (const auto& layer : found->second->paintOverlays) painted.insert(layer.node);
+                        if (given) {
+                            for (const auto& layer : given->paintOverlays) painted.insert(layer.node);
                         }
                         for (const auto& overlay : leftOut) {
                             if (painted.contains(overlay.node)) continue;
@@ -266,8 +289,8 @@ namespace NAM::Picks
                             }
                         }
                     }
-                    if (const auto it = g_byNpc.find(base); it != g_byNpc.end()) {
-                        const auto& look = *it->second;
+                    if (given) {
+                        const auto& look = *given;
                         if (!look.paintOverlays.empty()) {
                             const bool female = base->IsFemale();
                             CallNiOverride("AddOverlays"sv, RE::MakeFunctionArguments(ref()));
@@ -378,7 +401,8 @@ namespace NAM::Picks
             if (const auto it = known.find(key); it != known.end()) return it->second;
             std::string where;
             if (const auto served = Files::Redirect::ServedFrom(a_gamePath); !served.empty() && Files::Redirect::WasServed(a_gamePath)) {
-                where = "NAM, from " + ModOfFile(served);
+                const auto mod = Files::Redirect::ServedFromMod(a_gamePath);  // a mesh NAM changed is in NAM's own folder
+                where = "NAM, from " + (mod.empty() ? ModOfFile(served) : mod);
             } else {
                 const auto wide = L"Data\\" + std::wstring(a_gamePath.begin(), a_gamePath.end());
                 const auto handle = CreateFileW(wide.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -543,7 +567,7 @@ namespace NAM::Picks
             return shapes;
         }
 
-        // A shape's colour texture when the game can't find it (it draws the shape pink then); empty when it's there.
+        // A shape's colour texture when the game can't find it (it draws the shape purple then); empty when it's there.
         std::string MissingColourTexture(RE::BSGeometry* a_shape)
         {
             auto* lit = netimmerse_cast<RE::BSLightingShaderProperty*>(a_shape->GetGeometryRuntimeData().shaderProperty.get());
@@ -565,10 +589,46 @@ namespace NAM::Picks
             return it->second ? std::string{} : path;
         }
 
-        // The head part a shape is named after (shapes are named after their head parts), by editor ID in lower case.
-        RE::BGSHeadPart* HeadPartNamed(const std::string& a_shape)
+        // The textures an NPC is drawn with that no mod or archive has, and the parts of it that shows on: one problem for all.
+        struct LostTextures
         {
-            static std::unordered_map<std::string, RE::BGSHeadPart*> parts;  // main thread only
+            std::vector<std::string> purple, wrong, files;  // each in the order found, once
+            bool                     onlyFace = true;
+
+            void Add(const std::string& a_part, const std::string& a_path, bool a_colour)
+            {
+                const auto once = [](std::vector<std::string>& a_list, const std::string& a_text) {
+                    if (std::ranges::none_of(a_list, [&](const auto& a_has) { return _stricmp(a_has.c_str(), a_text.c_str()) == 0; })) a_list.push_back(a_text);
+                };
+                once(a_colour ? purple : wrong, a_part);
+                once(files, a_path.substr(a_path.find_last_of("\\/") + 1));
+            }
+
+            // a_face: the mod its face is from.
+            std::string Say(const std::string& a_face) const
+            {
+                const auto list = FaceParts::List;
+                auto rest = wrong;
+                std::erase_if(rest, [&](const auto& a_part) { return std::ranges::find(purple, a_part) != purple.end(); });
+                std::string seen;
+                if (!purple.empty()) seen = std::format("its {} {} purple", list(purple), purple.size() == 1 ? "shows" : "show");
+                if (!rest.empty()) seen += std::format("{}its {} {} a texture", seen.empty() ? "" : ", and ", list(rest), rest.size() == 1 ? "lacks" : "lack");
+                std::string all;
+                for (const auto& file : files) all += (all.empty() ? "" : ", ") + file;
+                return std::format("{}. Cause: {} needs {} that no mod or archive has: {}", seen, !onlyFace ? "its look" : a_face.empty() ? "its face" : "its face from " + a_face,
+                    files.size() == 1 ? "a texture" : "textures", all);
+            }
+        };
+
+        // Head parts by editor ID in lower case.
+        using PartNames = std::unordered_map<std::string, RE::BGSHeadPart*>;
+
+        // The head part a shape is named after (shapes are named after their head parts): the NPC's own (a_own) first, as
+        // many mods name theirs alike ("0Hair2", and the game's "FemaleMouthHumanoidDefault").
+        RE::BGSHeadPart* HeadPartNamed(const PartNames& a_own, const std::string& a_shape)
+        {
+            if (const auto own = a_own.find(a_shape); own != a_own.end()) return own->second;
+            static PartNames parts;  // main thread only
             if (parts.empty()) {
                 if (auto* data = RE::TESDataHandler::GetSingleton()) {
                     for (auto* part : data->GetFormArray<RE::BGSHeadPart>()) {
@@ -595,11 +655,14 @@ namespace NAM::Picks
             case Type::kFace: return "head";
             case Type::kFacialHair: return "beard";
             case Type::kScar: return "scar";
-            default: return "head part";
+            default: break;
             }
+            // Mouths, lashes and hairlines are all of the game's kind for anything else: told apart by name.
+            const auto name = LowerText(a_part->formEditorID.c_str());
+            return name.find("mouth") != std::string::npos ? "mouth" : name.find("lash") != std::string::npos ? "lashes" : "head part";
         }
 
-        std::string ShapeKind(RE::TESNPC*, const std::string& a_shape) { return KindOf(HeadPartNamed(a_shape)); }
+        std::string ShapeKind(const PartNames& a_own, const std::string& a_shape) { return KindOf(HeadPartNamed(a_own, a_shape)); }
 
         // The mod a record comes from, and the mod that changed it last when that's another one.
         std::string FromMod(const RE::TESForm* a_form)
@@ -607,7 +670,9 @@ namespace NAM::Picks
             const auto* first = a_form ? a_form->GetFile(0) : nullptr;
             const auto* last = a_form ? a_form->GetFile(-1) : nullptr;
             if (!first) {
-                return "made while the game runs (not from a mod's plugin)";
+                const auto plugin = a_form ? Forms::MadeFrom(Looks::OriginalOf(a_form)) : std::string{};
+                if (Forms::IsCopy(Looks::OriginalOf(a_form))) return std::format("NAM's copy of the one from {}, for the picked NPCs only", plugin);
+                return plugin.empty() ? "made while the game runs (in no plugin)" : std::format("made by NAM from {}, which is off", plugin);
             }
             if (last && last != first) {
                 return std::format("from {}, changed last by {}", first->GetFilename(), last->GetFilename());
@@ -682,36 +747,167 @@ namespace NAM::Picks
             return text;
         }
 
-        // Why a shape of the face NAM gives isn't shown: what the NPC wears on its hair, or the head part of that kind the
-        // NPC has in game now when it isn't NAM's (something changed it after NAM gave its pick), with the mods behind them.
-        std::string WhyNotShown(RE::Actor* a_actor, RE::TESNPC* a_npc, const std::string& a_shape)
+        // Whose problem it is that the NPC hasn't the face NAM gives it, when nothing else explains it: whatever changed what
+        // picks its face on its record after NAM, else NAM.
+        std::string Whose(const Looks::Look& a_look)
         {
-            auto*       expected = HeadPartNamed(a_shape);
-            std::vector<std::string> causes;
-            if (expected && expected->type == RE::BGSHeadPart::HeadPartType::kHair) {
-                if (const auto worn = WornOnHair(a_actor); !worn.empty()) {
-                    causes.push_back("it wears on its hair " + Join(worn, " and "));
-                }
+            auto changed = Looks::Changed(a_look);
+            std::erase_if(changed, [](const std::string& a_what) {
+                return std::ranges::none_of(std::initializer_list<const char*>{ "race ", "sex ", "head parts ", "drawn with the face", "looks from its template" },
+                    [&](const char* a_of) { return a_what.starts_with(a_of); });
+            });
+            return changed.empty() ? "This is NAM's problem" : "Its record was changed after NAM gave it its look: it has " + Join(changed);
+        }
+
+        // A file NAM gives the game that the game got from somewhere else; empty when it's as the picks list has it. The list
+        // is what the game uses, so it's the only word on where a file should come from.
+        std::string NotAsGiven(const std::string& a_path, const std::string& a_where)
+        {
+            if (a_where.starts_with("NAM, from ") || !Files::Redirect::Gives(a_path)) return {};
+            return std::format("from {}, but NAM gives the game that file ({}){}", a_where, Files::Redirect::Outcome(a_path),
+                Files::Redirect::IsMissing(a_path) ? "" : ". This is NAM's problem");
+        }
+
+        // Why a shape of the face NAM gives isn't shown, the game having used its face file: the first step from the plugin to
+        // the screen that went wrong. Only what was checked is said, never who may have done it.
+        std::string WhyNotShown(RE::Actor* a_actor, const Looks::Look& a_look, const PartNames& a_own, const std::string& a_shape, bool a_hidden)
+        {
+            auto* npc = a_look.npc;
+            if (!a_look.faceMesh.empty() && !Files::Redirect::WasServed(a_look.faceMesh)) {
+                return "the game didn't load the face file NAM gives it. " + Whose(a_look);
             }
+            const auto own = a_own.find(a_shape);
+            auto*      expected = own != a_own.end() ? own->second : nullptr;
             if (expected) {
                 bool has = false;
                 std::vector<std::string> instead;
-                for (std::int8_t i = 0; a_npc->headParts && i < a_npc->numHeadParts; ++i) {
-                    auto* part = a_npc->headParts[i];
+                for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) {
+                    auto* part = npc->headParts[i];
                     if (!part) continue;
                     if (part == expected) has = true;
-                    else if (part->type == expected->type) instead.push_back(std::format("{} {}", part->formEditorID.c_str(), FromMod(part)));
+                    else if (KindOf(part) == KindOf(expected) && std::ranges::none_of(a_own, [&](const auto& a_part) { return a_part.second == part; })) {
+                        instead.push_back(std::format("{} {}", part->formEditorID.c_str(), FromMod(part)));
+                    }
                 }
                 if (!has) {
-                    causes.push_back(instead.empty()
-                        ? std::format("its record in game no longer has any {} (something took it away after NAM gave its pick)", KindOf(expected))
-                        : std::format("its record in game has {} {} instead (something changed it after NAM gave its pick)", KindOf(expected), Join(instead)));
+                    return instead.empty() ? std::format("NAM gave it that {}, and it was taken off its record afterwards", KindOf(expected))
+                                           : std::format("NAM gave it that {}, and its record was changed to {} afterwards", KindOf(expected), Join(instead));
                 }
             }
-            if (causes.empty()) {
-                return "nothing it wears covers it and its record still has it, so no plugin record did this (an SKSE plugin or a script did)";
+            if (KindOf(HeadPartNamed(a_own, a_shape)) == "hair") {
+                if (const auto worn = WornOnHair(a_actor); !worn.empty()) {
+                    return "it wears on its hair " + Join(worn, " and ");
+                }
             }
-            return Join(causes, "; ");
+            if (!expected && a_look.setHeadParts) {
+                return "its face file has it, but the plugin its face goes with doesn't give it that part";
+            }
+            return a_hidden ? "the game drew it from the face file, and it was hidden on the drawn head afterwards (its record wasn't changed)"
+                            : "the game loaded the face file that has it, and it was taken off the drawn head afterwards (its record wasn't changed)";
+        }
+
+        // Adds to a problem said once for every part it's true of.
+        using Grouped = std::vector<std::pair<std::string, std::vector<std::string>>>;
+        void Add(Grouped& a_groups, const std::string& a_cause, std::string a_part)
+        {
+            const auto it = std::ranges::find(a_groups, a_cause, &std::pair<std::string, std::vector<std::string>>::first);
+            if (it != a_groups.end()) it->second.push_back(std::move(a_part));
+            else a_groups.push_back({ a_cause, { std::move(a_part) } });
+        }
+
+        // Why the NPC has head parts its face file wasn't made with: where each came from, its plugin or its race. (One another
+        // mod put on its record is told from what NAM gives it: see WhyNotShown.)
+        std::string WhyNotInFile(const Looks::Look& a_look, const PartNames& a_own, const std::set<std::string>& a_inFile, const std::vector<RE::BGSHeadPart*>& a_notInFile)
+        {
+            const auto raceParts = Looks::FromRace(a_look);
+            // The face file's own parts the NPC isn't given, by kind.
+            std::vector<std::string> made;
+            std::set<std::string>    kinds;  // every kind the file has
+            for (const auto& shape : a_inFile) {
+                const auto kind = ShapeKind(a_own, shape);
+                kinds.insert(kind);
+                if (!a_own.contains(shape)) made.push_back(std::format("{} {}", kind, shape));
+            }
+            // The parts attached to another (a hairline) are named only when nothing else doesn't match.
+            const bool onlyAttached = std::ranges::all_of(a_notInFile, [](auto* a_part) { return a_part->flags.any(RE::BGSHeadPart::Flag::kIsExtraPart); });
+            std::vector<std::string> plugin, race, lacks;
+            for (auto* part : a_notInFile) {
+                if (part == a_look.raceMouth || (!onlyAttached && part->flags.any(RE::BGSHeadPart::Flag::kIsExtraPart))) continue;
+                const auto kind = KindOf(part);
+                const auto named = std::format("{} {} ({})", kind, part->formEditorID.c_str(), FromMod(part));
+                if (std::ranges::find(raceParts, part) == raceParts.end()) plugin.push_back(named);
+                else if (kinds.contains(kind)) race.push_back(named);
+                else lacks.push_back(named);
+            }
+            const auto mod = Record::SaveFace(a_look.npc);
+            const auto file = std::format("its face file{}", mod.empty() ? "" : " from " + mod);
+            std::vector<std::string> causes;
+            // The face mod has that part and NAM didn't give it, whatever the race has instead: NAM's to give.
+            if (!race.empty()) {
+                causes.push_back(std::format("NAM {}didn't give it all {} was made with ({}), so its race gave it {} instead. This is NAM's problem",
+                    a_look.movedRace ? "put its face on another race and " : "", file, Join(made), Join(race)));
+            }
+            // The face mod's file hasn't that kind of part at all.
+            if (!lacks.empty()) causes.push_back(std::format("its race gives it {}, and {} has none", Join(lacks), file));
+            if (!plugin.empty()) causes.push_back(std::format("its plugin gives it {}, but {} was made with{}", Join(plugin), file, made.empty() ? "out it" : " " + Join(made)));
+            return Join(causes, ". Also, ");
+        }
+
+        // The head the game made without the face file: it does that when the file lacks a part the NPC's plugin gives it, and
+        // puts the head together from each part's own mesh. What didn't match, then what it's drawn without and why.
+        void CheckMadeFromParts(const Looks::Look& a_look, const PartNames& a_own, const std::set<std::string>& a_inFile,
+            const std::map<std::string, RE::BSGeometry*>& a_drawn, const std::vector<RE::BGSHeadPart*>& a_given,
+            const std::vector<RE::BGSHeadPart*>& a_notInFile, bool a_hairCovered, std::vector<std::string>& a_problems)
+        {
+            std::string why;
+            for (const auto& decided : Record::SaveDecisions(a_look.npc)) {
+                static constexpr std::string_view kSaid = "face file and plugin don't match: ";
+                if (why.empty() && decided.starts_with(kSaid)) why = decided.substr(kSaid.size());
+            }
+            if (why.empty()) {
+                why = WhyNotInFile(a_look, a_own, a_inFile, a_notInFile);
+            }
+            // Each part not drawn, by what's wrong with it.
+            const auto  leftOut = Looks::LeftOut(a_look);
+            Grouped     groups;
+            for (auto* part : a_given) {
+                const char* model = part->GetModel();
+                if (!model || !*model || part->formEditorID.empty() || a_drawn.contains(LowerText(part->formEditorID.c_str()))) continue;
+                if (a_hairCovered && part->type == RE::BGSHeadPart::HeadPartType::kHair) continue;  // what it wears covers it
+                const auto mesh = GamePath(model, "meshes\\");
+                const bool noMesh = Files::Redirect::ServedFrom(mesh).empty() && Where(mesh).starts_with("nowhere");
+                const auto name = std::format("{} {}", KindOf(part), part->formEditorID.c_str());
+                // Its race's own part NAM left out for this one: NAM's doing, said on its own.
+                const auto own = std::ranges::find_if(leftOut, [&](auto* a_part) {
+                    return a_part->type == RE::BGSHeadPart::HeadPartType::kMisc && KindOf(a_part) == KindOf(part) && !a_drawn.contains(LowerText(a_part->formEditorID.c_str()));
+                });
+                if (noMesh && own != leftOut.end()) {
+                    a_problems.push_back(std::format("it's drawn without its {}. Cause: NAM gave it {} ({}), whose mesh {} no mod or archive has, and left out its race's own {} ({}). This is NAM's problem",
+                        KindOf(part), part->formEditorID.c_str(), FromMod(part), mesh, (*own)->formEditorID.c_str(), FromMod(*own)));
+                    continue;
+                }
+                Add(groups, noMesh ? "no mod or archive has their meshes" : "their meshes are there, but the game didn't draw them", noMesh ? std::format("{} ({})", name, mesh) : name);
+            }
+            std::string without;
+            for (const auto& [cause, parts] : groups) without += std::format("{}{} ({})", without.empty() ? "" : "; ", Join(parts), cause);
+            // What the player sees of it, first: every part of the picked face against what's drawn.
+            const auto part = [&](const std::string& a_shape) {
+                const auto* form = HeadPartNamed(a_own, a_shape);
+                return FaceParts::Part{ a_shape, KindOf(form), form && form->flags.any(RE::BGSHeadPart::Flag::kIsExtraPart) };
+            };
+            std::vector<FaceParts::Part> face, shown;
+            bool                         tinted = false;
+            for (const auto& shape : a_inFile) face.push_back(part(shape));
+            for (const auto& [shape, geometry] : a_drawn) {
+                if (!AnyShapeShown(geometry)) continue;
+                shown.push_back(part(shape));
+                tinted = tinted || std::ranges::any_of(FilesOf(geometry), [](const auto& a_file) { return a_file.first == std::string("face tint"); });
+            }
+            auto seen = FaceParts::Wrong(face, shown, a_hairCovered);
+            // The face tint gives a head its skin tone, as its body is painted with.
+            if (!tinted && a_look.bodyTint && !seen.empty()) seen += ", and its head has no face tint, so its colour may not match its body's";
+            a_problems.insert(a_problems.begin(), std::format("{}the game didn't use its face file, and made its head from separate parts instead. Cause: {}{}", seen.empty() ? "" : seen + ": ", why,
+                !without.empty() ? ". Not drawn: " + without : seen.empty() ? ". Every part is drawn, but not as its face file has it" : ""));
         }
 
         void MorphNames::operator()(RE::BSScript::Variable a_result)
@@ -764,13 +960,49 @@ namespace NAM::Picks
             return a_mesh;
         }
 
+        // Why a part of an NPC's body (its body, hands, feet...) isn't drawn: what the game needs to draw it, in order, and the
+        // first of those that isn't there. a_drawn: what the game put in that slot (null when nothing).
+        std::string WhyPartNotDrawn(RE::TESForm* a_skin, RE::TESRace* a_race, bool a_female, int a_slot, RE::NiAVObject* a_drawn)
+        {
+            const auto kind = SlotName(a_slot);
+            auto*      skin = a_skin ? a_skin->As<RE::TESObjectARMO>() : nullptr;
+            if (!skin) return "it has no body skin";
+            if (a_drawn) return "the game made it, and it was hidden afterwards, while the game runs";
+            const auto skinName = std::format("its body skin {} {}", NameOf(skin), FromMod(skin));
+            bool        any = false;      // a piece for that slot, whoever it's made for
+            bool        noModel = false;  // one made for its race, with no mesh for its sex
+            std::string there, gone;      // the meshes of those made for its race
+            for (auto* piece : skin->armorAddons) {
+                if (!piece || (piece->bipedModelData.bipedObjectSlots.underlying() & (1u << (a_slot - 30))) == 0) continue;
+                any = true;
+                if (!Looks::Fits(piece, a_race)) continue;
+                const char* model = piece->bipedModels[a_female ? RE::SEXES::kFemale : RE::SEXES::kMale].GetModel();
+                if (!model || !*model) {
+                    noModel = true;
+                    continue;
+                }
+                const auto mesh = GamePath(model, "meshes\\");
+                const auto where = Where(mesh);
+                auto&      list = where.starts_with("nowhere") ? gone : there;
+                list += std::format("{}{}{}", list.empty() ? "" : ", ", mesh, where.starts_with("nowhere") ? "" : std::format(" ({})", where));
+            }
+            if (!there.empty()) {
+                return std::format("{} has it for its race, and its mesh is there ({}), but it isn't on the NPC: the game couldn't load that mesh, or something took it off while the game runs",
+                    skinName, there);
+            }
+            if (!gone.empty()) return std::format("no mod or archive has its mesh {}, which {} uses", gone, skinName);
+            if (noModel) return std::format("{} has no {} mesh for a {}", skinName, kind, a_female ? "woman" : "man");
+            if (any) return std::format("{} has no {} made for its race {} {}", skinName, kind, a_race ? NameOf(a_race) : "(none)", a_race ? FromMod(a_race) : "");
+            return std::format("{} has no {}", skinName, kind);
+        }
+
         // Whether a form in game is the one Save names ("000E79:Mod.esp"): that plugin's, or the one NAM made from it
         // when its mod is off.
         bool IsSaved(const RE::TESForm* a_form, const std::string& a_saved)
         {
             if (!a_form || a_saved.empty()) return a_form == nullptr && a_saved.empty();
             a_form = Looks::OriginalOf(a_form);  // a piece NAM made to fit its race is the one Save planned
-            if (Record::Key(a_form) == a_saved) return true;
+            if (Record::Same(Record::Key(a_form), a_saved)) return true;
             const auto colon = a_saved.find(':');
             return colon != std::string::npos && Forms::Lookup(std::format("0x{}~{}", a_saved.substr(0, colon), a_saved.substr(colon + 1))) == a_form;
         }
@@ -803,21 +1035,41 @@ namespace NAM::Picks
         // Whether a picked NPC in view shows the face NAM gives it: the game loaded that face file, and the head drawn in game
         // is made of that face file's shapes (hair, brows, eyes, the head...). What differs is what the player sees: a shape
         // missing is a part the NPC shows without (no hair, say); shapes the face file doesn't have mean the head was made
-        // some other way; a shape whose colour texture the game can't find is drawn pink. Each problem is logged once per NPC
+        // some other way; a shape whose colour texture the game can't find is drawn purple. Each problem is logged once per NPC
         // (main thread only).
         void Check(RE::Actor* a_actor, const Looks::Look& a_look)
         {
             auto*       npc = a_look.npc;
+            // The NPC in the world: itself, or a copy the game spawned, whose skin and weight are its own.
+            const auto* self = a_actor->GetActorBase() ? a_actor->GetActorBase() : npc;
             const Record::Scope working(npc);
             const auto  who = std::format("{} ({:08X})", npc->GetName(), npc->GetFormID());
             std::vector<std::string> problems;
+            // The ones something does to its body the same way it may do to every NPC (paints a piece one colour, gives a
+            // piece its own texture): the problem -> what makes it the same one on another NPC, and the piece.
+            std::map<std::string, std::pair<std::string, std::string>> shared;
             if (!a_look.faceMesh.empty() && !Files::Redirect::WasServed(a_look.faceMesh)) {
-                problems.push_back(std::format("the game didn't load the face file NAM gives it ({})", a_look.faceMesh));
+                problems.push_back(std::format("the game didn't load the face file NAM gives it ({}). {}", a_look.faceMesh, Whose(a_look)));
             }
             const auto drawn = HeadShapes(a_actor);
+            // The head parts it has when it has all NAM gives it (its record's own when NAM gives none), by name.
+            std::vector<RE::BGSHeadPart*> given;
+            if (a_look.setHeadParts) {
+                given = Looks::GivenParts(a_look);
+            } else {
+                for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) {
+                    if (npc->headParts[i]) given.push_back(npc->headParts[i]);
+                }
+            }
+            PartNames own;
+            for (auto* part : given) {
+                if (!part->formEditorID.empty()) own.emplace(LowerText(part->formEditorID.c_str()), part);
+            }
+            bool madeFromParts = false;
+            LostTextures lost;
             for (const auto& [shape, geometry] : drawn) {
                 if (const auto texture = MissingColourTexture(geometry); !texture.empty()) {
-                    problems.push_back(std::format("its {} {} shows pink: its texture {} isn't there", ShapeKind(npc, shape), shape, texture));
+                    lost.Add(ShapeKind(own, shape), texture, true);
                 }
             }
             // Nothing of its head drawn (a missing head) is every part of it missing.
@@ -826,86 +1078,75 @@ namespace NAM::Picks
                 for (const auto& shape : a_look.faceShapes) {
                     expected.insert(LowerText(shape));
                 }
-                std::vector<std::string> other;
-                for (const auto& shape : expected) {
-                    if (KindOf(HeadPartNamed(shape)) == "hair" && WearsShownOnHair(a_actor)) {
-                        continue;  // a hat, hood or helmet the player sees covers it: nothing wrong
+                // Every part it's given must be in the face file: with one missing there, the game may not use the file at all.
+                // It didn't when a part that isn't in the file is drawn, or when the head itself isn't.
+                std::vector<RE::BGSHeadPart*> notInFile;
+                bool noHead = false;
+                for (auto* part : given) {
+                    const char* model = part->GetModel();
+                    if (!model || !*model || part->formEditorID.empty()) continue;
+                    const auto name = LowerText(part->formEditorID.c_str());
+                    if (!expected.contains(name)) notInFile.push_back(part);
+                    if (part->type == RE::BGSHeadPart::HeadPartType::kFace && !drawn.contains(name)) noHead = true;
+                }
+                madeFromParts = !notInFile.empty() && (noHead || std::ranges::any_of(notInFile, [&](auto* a_part) { return drawn.contains(LowerText(a_part->formEditorID.c_str())); }));
+                if (madeFromParts) {
+                    CheckMadeFromParts(a_look, own, expected, drawn, given, notInFile, WearsShownOnHair(a_actor), problems);
+                } else {
+                    // Once for each cause, with every part it's true of.
+                    Grouped missing, hidden;
+                    for (const auto& shape : expected) {
+                        const auto kind = ShapeKind(own, shape);
+                        if (kind == "hair" && WearsShownOnHair(a_actor)) {
+                            continue;  // a hat, hood or helmet the player sees covers it: nothing wrong
+                        }
+                        const auto found = drawn.find(shape);
+                        if (found == drawn.end()) Add(missing, WhyNotShown(a_actor, a_look, own, shape, false), std::format("{} {}", kind, shape));
+                        else if (!AnyShapeShown(found->second)) Add(hidden, WhyNotShown(a_actor, a_look, own, shape, true), std::format("{} {}", kind, shape));
                     }
-                    const auto found = drawn.find(shape);
-                    if (found == drawn.end()) {
-                        problems.push_back(std::format("its {} {} from the face NAM gives it isn't on its head in game. Cause: {}",
-                            ShapeKind(npc, shape), shape, WhyNotShown(a_actor, npc, shape)));
-                    } else if (!AnyShapeShown(found->second)) {
-                        problems.push_back(std::format("its {} {} is on its head but hidden. Cause: {}",
-                            ShapeKind(npc, shape), shape, WhyNotShown(a_actor, npc, shape)));
+                    for (const auto& [cause, parts] : missing) problems.push_back(std::format("it's drawn without its {}. Cause: {}", Join(parts), cause));
+                    for (const auto& [cause, parts] : hidden) problems.push_back(std::format("its {} is on its head but hidden. Cause: {}", Join(parts), cause));
+                    if (!notInFile.empty()) {
+                        std::vector<std::string> parts;
+                        for (auto* part : notInFile) parts.push_back(std::format("{} {}", KindOf(part), part->formEditorID.c_str()));
+                        problems.push_back(std::format("it's drawn without its {}. Cause: {}", Join(parts), WhyNotInFile(a_look, own, expected, notInFile)));
                     }
                 }
+                std::vector<std::string> other;
                 for (const auto& [shape, _] : drawn) {
-                    if (expected.contains(shape)) continue;
-                    auto* part = HeadPartNamed(shape);
-                    other.push_back(part ? std::format("{} {} {}", KindOf(part), shape, FromMod(part)) : shape);
+                    if (expected.contains(shape) || (madeFromParts && own.contains(shape))) continue;
+                    auto* part = HeadPartNamed(own, shape);
+                    other.push_back(part ? std::format("{} {} ({})", KindOf(part), shape, FromMod(part)) : shape);
                 }
                 if (!other.empty()) {
-                    problems.push_back(std::format("its head in game has parts the face NAM gives it doesn't, so its head was made some other way: {}",
-                        Join(other)));
+                    problems.push_back(std::format("its head in game has parts neither its face file nor its plugin has: {}", Join(other)));
                 }
             }
             // Every file drawn on it, and where the game got it. A head file drawn from somewhere other than where NAM's
-            // Save planned isn't the face NAM gives; a file no mod or archive has is drawn wrong (pink, flat or see-through).
+            // Save planned isn't the face NAM gives; a file no mod or archive has is drawn wrong (purple, flat or see-through).
             // Each face part's resting shape (its points before talking and blinking move them) against the face mesh NAM
             // gives: a part reshaped after NAM gave it (a sculpt, a script, a face morph mod) is a face that looks wrong.
             Checks::Job job;
             job.faceMesh = a_look.faceMesh;
+            job.place = a_actor->GetPosition();
             for (const auto& [shape, geometry] : drawn) {
                 const RE::BSFaceGenBaseMorphExtraData* resting = nullptr;
                 for (std::uint16_t i = 0; i < geometry->GetExtraDataSize() && !resting; ++i) {
                     resting = netimmerse_cast<RE::BSFaceGenBaseMorphExtraData*>(geometry->GetExtraDataAt(i));
                 }
                 if (!resting || !resting->vertexData) continue;  // a part the game doesn't reshape (no resting shape kept)
-                job.resting.push_back({ shape, ShapeKind(npc, shape), { resting->vertexData, resting->vertexData + resting->modelVertexCount } });
+                job.resting.push_back({ shape, ShapeKind(own, shape), { resting->vertexData, resting->vertexData + resting->modelVertexCount } });
             }
             const auto plan = Record::SavePlan(npc);
             const auto saveDrawn = Record::SaveDrawn(npc);
-            // Every head part it has (with its race's face and mouth parts when it has none of those, and the parts attached
-            // to each, as the game puts them on) must be in the face file NAM gives: the game draws the face from that file
-            // alone, so a part missing there isn't drawn (no head, no eyes).
-            if (!a_look.faceShapes.empty()) {
-                std::set<std::string> inFile;
-                for (const auto& shape : a_look.faceShapes) inFile.insert(LowerText(shape));
-                std::vector<RE::BGSHeadPart*> parts;
-                for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) {
-                    if (npc->headParts[i]) parts.push_back(npc->headParts[i]);
-                }
-                const auto has = [&](RE::BGSHeadPart::HeadPartType a_type) {
-                    return std::ranges::any_of(parts, [&](auto* a_part) { return a_part->type == a_type && !a_part->flags.any(RE::BGSHeadPart::Flag::kIsExtraPart); });
-                };
-                const bool face = has(RE::BGSHeadPart::HeadPartType::kFace), mouth = has(RE::BGSHeadPart::HeadPartType::kMisc);
-                if (auto* race = npc->GetRace(); race && race->faceRelatedData[npc->IsFemale() ? 1 : 0] && race->faceRelatedData[npc->IsFemale() ? 1 : 0]->headParts) {
-                    for (auto* part : *race->faceRelatedData[npc->IsFemale() ? 1 : 0]->headParts) {
-                        if (part && ((part->type == RE::BGSHeadPart::HeadPartType::kFace && !face) || (part->type == RE::BGSHeadPart::HeadPartType::kMisc && !mouth))) parts.push_back(part);
-                    }
-                }
-                std::set<RE::BGSHeadPart*> seen;
-                for (std::size_t i = 0; i < parts.size(); ++i) {
-                    auto* part = parts[i];
-                    if (!seen.insert(part).second) continue;
-                    for (auto* extra : part->extraParts) {
-                        if (extra) parts.push_back(extra);
-                    }
-                    const char* model = part->GetModel();
-                    if (!model || !*model || part->formEditorID.empty() || inFile.contains(LowerText(part->formEditorID.c_str()))) continue;
-                    problems.push_back(std::format("what NAM gives it is incomplete: its {} {} {} isn't in its face file {}, so the game doesn't draw it",
-                        KindOf(part), part->formEditorID.c_str(), FromMod(part), a_look.faceMesh));
-                }
-            }
             // The skin tone every body piece should be painted with: what NAM gives it, or its record's own.
-            const auto tone = a_look.bodyTint ? *a_look.bodyTint : npc->bodyTintColor;
+            const auto tone = a_look.bodyTint ? *a_look.bodyTint : self->bodyTintColor;
             std::set<std::string> drawnFiles;  // sorted, once each: the same NPC drawn the same way gives the same list
             const auto all = AllShapes(a_actor->Get3D(false));
             // What it wears (clothes, armour, weapons) isn't NAM's: left out, but for the skin in it (the parts the game
             // paints with its skin, which is its body skin). Its body skin's own pieces are checked against Save's plan.
             auto* race = a_actor->GetRace();
-            RE::TESForm* skinForm = npc->skin ? static_cast<RE::TESForm*>(npc->skin) : race ? static_cast<RE::TESForm*>(race->skin) : nullptr;
+            RE::TESForm* skinForm = self->skin ? static_cast<RE::TESForm*>(self->skin) : race ? static_cast<RE::TESForm*>(race->skin) : nullptr;
             const auto& biped = a_actor->GetBiped(false);
             const auto  body = a_look.plannedBody ? Record::SaveBody(npc) : decltype(Record::SaveBody(npc)){};
             std::unordered_map<const RE::BSGeometry*, RE::TESForm*>         wornBy;  // a shape of something it wears -> that
@@ -913,6 +1154,9 @@ namespace NAM::Picks
             std::unordered_map<const RE::BSGeometry*, std::pair<int, std::string>> slotOf;  // a shape of its body skin -> its slot and mesh
             std::set<std::string> bodyTextures;  // every texture of its body skin, as Save planned
             for (const auto& piece : body.pieces) bodyTextures.insert(piece.textures.begin(), piece.textures.end());
+            // A kid's clothes that don't get its skin keep their own, as they should (see KidBodies).
+            std::unordered_set<const RE::BSGeometry*> ownClothesSkin;
+            const bool kid = race && race->IsChildRace();
             if (biped) {
                 for (std::size_t i = 0; i < std::size(biped->objects); ++i) {
                     const auto& object = biped->objects[i];
@@ -931,10 +1175,12 @@ namespace NAM::Picks
                             slotOf.emplace(shape, std::pair{ slot, model && *model ? GamePath(model, "meshes\\") : std::string{} });
                         } else {
                             wornBy.emplace(shape, object.item);
+                            if (kid && !object.skinTexture) ownClothesSkin.insert(shape);
                         }
                     }
                 }
             }
+            const auto beforeBody = static_cast<std::ptrdiff_t>(problems.size());
             for (const auto& [shape, geometry] : all) {
                 const bool head = drawn.contains(shape);
                 const auto worn = wornBy.find(geometry);
@@ -957,12 +1203,12 @@ namespace NAM::Picks
                     };
                     if (material->GetFeature() == RE::BSShaderMaterial::Feature::kHairTint && head) {
                         const auto has = rgb(static_cast<RE::BSLightingShaderMaterialHairTint*>(material)->tintColor);
-                        if (const auto it = saveDrawn.find(shape); it != saveDrawn.end()) {
+                        if (const auto it = saveDrawn.find(shape); !madeFromParts && it != saveDrawn.end()) {
                             std::array<long, 3> want{};
                             std::sscanf(it->second.c_str(), "%ld, %ld, %ld", &want[0], &want[1], &want[2]);
                             if (!alike(has, want)) {
                                 problems.push_back(std::format("its {} {} is painted hair colour {}, but its face mesh has {} (something painted it over after the game made its head)",
-                                    ShapeKind(npc, shape), shape, text(has), it->second));
+                                    ShapeKind(own, shape), shape, text(has), it->second));
                             }
                         }
                     } else if (material->GetFeature() == RE::BSShaderMaterial::Feature::kFaceGenRGBTint && !head) {
@@ -972,6 +1218,7 @@ namespace NAM::Picks
                             const auto label = shape.find('(') != std::string::npos || shape.find("0x") == 0 ? std::string("worn piece") : shape;
                             problems.push_back(std::format("its body piece {} is painted skin tone {}, but its skin tone is {} ({}), so it doesn't match the rest of its skin",
                                 label, text(has), text(want), a_look.bodyTint ? "what NAM gives it" : "its record's"));
+                            shared.emplace(problems.back(), std::pair{ std::format("{} painted {}", label, text(has)), label });
                         }
                     }
                 }
@@ -982,11 +1229,13 @@ namespace NAM::Picks
                     const bool builtIn = path.find('.') == std::string::npos;
                     list += std::format("{}{} {} ({})", list.empty() ? "" : "; ", use, path, builtIn ? "the game's built-in texture" : where);
                     if (where.starts_with("nowhere") && !builtIn) {
-                        problems.push_back(std::format("its {} {} is drawn with {} {}, which no mod or archive has", head ? ShapeKind(npc, shape) : "part", shape, use, path));
+                        if (!head) lost.onlyFace = false;
+                        lost.Add(head ? ShapeKind(own, shape) : worn != wornBy.end() ? std::format("skin on {}", NameOf(worn->second)) : std::format("body part {}", shape), path, use == "colour");
                         continue;
                     }
                     const bool fromNam = where.starts_with("NAM, from ");
                     const auto planned = plan.find(LowerText(path));
+                    if (ownClothesSkin.contains(geometry)) continue;
                     if (!head && !builtIn && !body.pieces.empty()) {
                         // A file of its body skin: one of those Save planned for that piece (or, for the skin in what it
                         // wears, for its body skin).
@@ -998,26 +1247,31 @@ namespace NAM::Picks
                         if (!expected.contains(LowerText(path)) && !headSkin) {
                             problems.push_back(std::format("its {} is drawn with {} {} from {}, which isn't one of the files of the body skin NAM's Save planned ({}) nor of its head",
                                 worn != wornBy.end() ? std::format("skin on {}", NameOf(worn->second)) : std::format("body part {}", shape), use, path, where, body.skin));
+                            if (worn == wornBy.end() && !fromNam && !where.starts_with("the game")) {
+                                shared.emplace(problems.back(), std::pair{ std::format("{} {} {}", shape, use, where), shape });  // whichever of that mod's files: it may have one per skin tone
+                            }
                         }
                     }
                     if (planned == plan.end()) {
                         // A face file Save didn't plan: not the face NAM gives.
+                        if (head && madeFromParts) continue;  // not from its face file: said already, with why
                         if (head && !builtIn) {
-                            problems.push_back(std::format("its {} {} is drawn with {} {} from {}, which NAM's Save didn't plan for its face", ShapeKind(npc, shape), shape, use, path, where));
+                            problems.push_back(std::format("its {} {} is drawn with {} {} from {}, which NAM's Save didn't plan for its face", ShapeKind(own, shape), shape, use, path, where));
                         } else if (fromNam) {
                             // NAM serves this file, but not for this NPC: another NPC's file drawn on it.
                             problems.push_back(std::format("its {} {} is drawn with {} {} from {}, which NAM's Save didn't plan for it (NAM serves it for another NPC)",
-                                head ? ShapeKind(npc, shape) : "part", shape, use, path, where));
+                                head ? ShapeKind(own, shape) : "part", shape, use, path, where));
                         }
                         continue;
                     }
                     if (planned->second == "missing") {
                         continue;
                     }
-                    const auto actual = fromNam ? where.substr(10) : where;
-                    if (planned->second.empty() ? fromNam : actual != planned->second) {
-                        problems.push_back(std::format("its {} {} is drawn with {} {} from {}, but NAM's Save planned it {}", ShapeKind(npc, shape), shape, use, path, where,
-                            planned->second.empty() ? "to come from the mod list (the game's own file)" : "from " + planned->second));
+                    if (planned->second.empty() && fromNam) {
+                        problems.push_back(std::format("its {} {} is drawn with {} {} from {}, but NAM's Save left it to the mod list (NAM serves it for another NPC). This is NAM's problem",
+                            ShapeKind(own, shape), shape, use, path, where));
+                    } else if (const auto wrong = NotAsGiven(path, where); !wrong.empty()) {
+                        problems.push_back(std::format("its {} {} is drawn with {} {} {}", ShapeKind(own, shape), shape, use, path, wrong));
                     }
                 }
                 // The skin in what it wears is called after that; its own pieces by name.
@@ -1028,13 +1282,15 @@ namespace NAM::Picks
                 if (look.starts_with("hidden") && shape.find("[ovl") != std::string::npos) continue;
                 drawnFiles.insert(std::format("{}{}: {}; {}", head ? "head, " : "", label, look, list.empty() ? "no texture" : list));
             }
+            // All of them in one problem, before what's only about its body.
+            if (!lost.files.empty()) problems.insert(problems.begin() + beforeBody, lost.Say(Record::SaveFace(npc)));
             // Every slot its race's normal body skin fills must have a piece in the body skin it has, or the game draws
             // nothing there (no torso, no hands).
             if (auto* worn = skinForm ? skinForm->As<RE::TESObjectARMO>() : nullptr; worn && race && race->skin && worn != race->skin) {
                 const auto slots = [&](RE::TESObjectARMO* a_skin) {
                     std::uint32_t all = 0;
                     for (auto* piece : a_skin->armorAddons) {
-                        if (piece && (piece->IsValidRace(race) || (race->armorParentRace && piece->IsValidRace(race->armorParentRace)))) {
+                        if (piece && Looks::Fits(piece, race)) {
                             all |= piece->bipedModelData.bipedObjectSlots.underlying();
                         }
                     }
@@ -1045,6 +1301,9 @@ namespace NAM::Picks
                     if (missing & (1u << i)) {
                         problems.push_back(std::format("what NAM gives it is incomplete: its body skin {} {} has no piece for its {} (slot {}) made for its race, which its race's normal body skin {} {} fills, so the game draws nothing there",
                             NameOf(worn), FromMod(worn), SlotName(30 + i), 30 + i, NameOf(race->skin), FromMod(race->skin)));
+                        // A slot the game's own bodies don't use (44 and up) is one a mod adds to every body. A missing torso,
+                        // hands or feet always stays the NPC's own problem.
+                        if (30 + i >= 44) shared.emplace(problems.back(), std::pair{ std::format("no slot {} {}", 30 + i, FromMod(race->skin)), SlotName(30 + i) });
                     }
                 }
             }
@@ -1072,7 +1331,7 @@ namespace NAM::Picks
                     if (geometry->GetFlags().any(RE::NiAVObject::Flag::kHidden)) continue;
                     files(geometry);
                     // Its expression and talking files (.tri) must move as many points as its shape has.
-                    if (auto* part = HeadPartNamed(shape)) {
+                    if (auto* part = HeadPartNamed(own, shape)) {
                         Checks::Shape points;
                         const auto    count = Checks::Read(geometry, points) ? static_cast<std::uint32_t>(points.points.size()) : 0u;
                         for (auto& morph : part->morphs) {
@@ -1104,10 +1363,10 @@ namespace NAM::Picks
                     if (!Checks::Read(shape, piece)) continue;
                     piece.skin = texture(shape, RE::BSTextureSet::Texture::kDiffuse);
                     piece.skinFrom = piece.skin.empty() ? "" : Where(piece.skin);
-                    job.shapes.push_back(std::move(piece));
+                    job.shapes.insert(std::ranges::upper_bound(job.shapes, piece.Order(), {}, &Checks::Shape::Order), std::move(piece));
                 }
                 job.tone = tone;
-                job.weight = npc->weight;
+                job.weight = self->weight;
             }
             // Every piece of its body skin Save planned (body, hands, feet...): drawn, unless something it wears covers that
             // slot, and drawn as planned: the same body skin, piece, mesh and parts.
@@ -1123,7 +1382,8 @@ namespace NAM::Picks
                         continue;  // something it wears there covers it
                     }
                     if (!object.item || !object.partClone || !AnyShapeShown(object.partClone.get())) {
-                        problems.push_back(std::format("its {} (slot {}) isn't drawn, and nothing it wears covers it, so it shows without its {}", kind, slot, kind));
+                        problems.push_back(std::format("its {} (slot {}) isn't drawn, and nothing it wears covers it, so it shows without its {}. Cause: {}", kind, slot, kind,
+                            WhyPartNotDrawn(skinForm, race, self->IsFemale(), slot, object.item ? object.partClone.get() : nullptr)));
                         continue;
                     }
                     if (object.addon && !IsSaved(object.addon, piece.addon)) {
@@ -1137,10 +1397,10 @@ namespace NAM::Picks
                         problems.push_back(std::format("its {} is drawn with mesh {} ({}), but NAM's Save planned {}", kind, mesh.empty() ? "none" : mesh, mesh.empty() ? "" : Where(mesh), piece.mesh));
                     } else if (const auto planned = plan.find(LowerText(mesh)); !mesh.empty() && planned != plan.end() && planned->second != "missing") {
                         const auto where = Where(mesh);
-                        const bool fromNam = where.starts_with("NAM, from ");
-                        if (planned->second.empty() ? fromNam : (fromNam ? where.substr(10) : where) != planned->second) {
-                            problems.push_back(std::format("its {} is drawn with mesh {} from {}, but NAM's Save planned it {}", kind, mesh, where,
-                                planned->second.empty() ? "to come from the mod list (the game's own file)" : "from " + planned->second));
+                        if (planned->second.empty() && where.starts_with("NAM, from ")) {
+                            problems.push_back(std::format("its {} is drawn with mesh {} from {}, but NAM's Save left it to the mod list (NAM serves it for another NPC). This is NAM's problem", kind, mesh, where));
+                        } else if (const auto wrong = NotAsGiven(mesh, where); !wrong.empty()) {
+                            problems.push_back(std::format("its {} is drawn with mesh {} {}", kind, mesh, wrong));
                         }
                     }
                     for (auto* shape : ShapesUnder(object.partClone.get())) {
@@ -1172,14 +1432,14 @@ namespace NAM::Picks
             for (const auto& decided : Record::SaveDecisions(npc)) {
                 if (decided.starts_with("own skin") || decided.starts_with("body:")) why += (why.empty() ? "" : "; and ") + decided;
             }
-            const auto& skin = npc->bodyTintColor;
+            const auto& skin = self->bodyTintColor;
             drawnFiles.insert(std::format("body skin colour: {}, {}, {}", skin.red, skin.green, skin.blue));
             drawnFiles.insert(std::format("size in the world: {:.2f} (its record's height {:.2f}, the reference's scale {:.2f})", a_actor->GetScale(), npc->GetHeight(), a_actor->GetReferenceRuntimeData().refScale / 100.0f));
             // Its values in game, and the mesh of every piece it's drawn with (face, body, hands, feet, what it wears).
             {
                 auto* race = a_actor->GetRace();
                 auto* hair = npc->headRelatedData ? npc->headRelatedData->hairColor : nullptr;
-                auto* worn = npc->skin ? npc->skin : (race ? race->skin : nullptr);
+                auto* worn = self->skin ? self->skin : (race ? race->skin : nullptr);
                 std::string parts;
                 for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) {
                     if (auto* part = npc->headParts[i]) parts += std::format("{}{} {}", parts.empty() ? "" : ", ", part->formEditorID.c_str(), FromMod(part));
@@ -1201,52 +1461,63 @@ namespace NAM::Picks
                     }
                 }
             }
-            {
-                // RaceMenu's body morphs, asked of RaceMenu (they come back later, and go in their own list).
-                static const bool raceMenu = GetModuleHandleW(L"skee64.dll") != nullptr;
-                if (raceMenu) {
-                    CallNiOverride("GetMorphNames"sv, RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_actor)),
-                        RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor>{ new MorphNames(a_actor->GetHandle(), std::format("{} {}", npc->GetName(), Record::Key(npc))) });
-                }
-            }
             std::string shapes;
             for (const auto& [shape, _] : drawn) shapes += (shapes.empty() ? "" : ", ") + shape;
             const auto loaded = a_look.faceMesh.empty() ? std::string("none given") : (Files::Redirect::WasServed(a_look.faceMesh) ? "yes" : "no");
-            Checks::Run(std::move(job), [npc, who, why, shapes, loaded, problems = std::move(problems), drawnFiles = std::move(drawnFiles)](std::vector<std::string> a_found, std::vector<std::string> a_drawn) mutable {
+            Checks::Run(std::move(job), [npc, who, why, shapes, loaded, handle = a_actor->GetHandle(), shared = std::move(shared), problems = std::move(problems), drawnFiles = std::move(drawnFiles)](std::vector<std::string> a_found, std::vector<std::string> a_drawn) mutable {
                 const Record::Scope working(npc);
                 for (auto& found : a_found) {
                     if (found.starts_with("seam: ")) {
+                        const auto same = found;  // on another NPC with the same skins and meshes
                         found = std::format("{}. Cause: {}", found, why.empty() ? "NAM's last Save wrote no decision for its head's skin or its body (Save again to have them)" : why);
+                        const auto pieces = same.substr(10, same.find(" don't ") - 10);
+                        shared.emplace(found, std::pair{ same, same.starts_with("seam: its face tint") ? std::string("neck seam") : pieces + " seam" });
                     }
                     problems.push_back(std::move(found));
                 }
                 drawnFiles.insert(a_drawn.begin(), a_drawn.end());
-                {
-                    // Every picked NPC in view, whole, the first time (then "same as before" until it changes): what's on
-                    // its head and body and where each file came from, whether or not a check above found something.
-                    const Record::Scope none(std::string_view{});
-                    static std::unordered_map<RE::FormID, std::set<std::string>> written;  // this game: once per change (main thread)
-                    if (auto& last = written[npc->GetFormID()]; last != drawnFiles) {
-                        last = drawnFiles;
-                        Record::Group(std::format("In game, {} {} as drawn", npc->GetName(), Record::Key(npc)), { drawnFiles.begin(), drawnFiles.end() });
-                    }
+                // What's done to many NPCs the same way: whole for the first one, and only named for the others (main thread
+                // only). The first one's stays its own when it comes into view again.
+                static std::unordered_map<std::string, std::pair<RE::FormID, std::string>> first;
+                std::map<std::string, std::set<std::string>> named;  // the first NPC -> the pieces
+                std::erase_if(problems, [&](const std::string& a_problem) {
+                    const auto it = shared.find(a_problem);
+                    if (it == shared.end()) return false;
+                    const auto& on = first.try_emplace(it->second.first, npc->GetFormID(), who).first->second;
+                    if (on.first == npc->GetFormID()) return false;
+                    named[on.second].insert(it->second.second);
+                    return true;
+                });
+                std::string same;
+                for (const auto& [on, pieces] : named) {
+                    same += std::format("{} its {} same as on {}", same.empty() ? ", besides" : ";", Join({ pieces.begin(), pieces.end() }), on);
                 }
-                static std::unordered_set<std::string> logged;
-                for (const auto& problem : problems) {
-                    if (logged.insert(who + problem).second) {
-                        SKSE::log::warn("{}: {}.", who, problem);
-                    }
-                    Record::Unusual(npc, std::format("Checked in view: {}.", problem));
-                }
+                for (const auto& problem : problems) Record::Unusual(npc, std::format("WARNING: {}: {}.", who, problem));
+                if (!same.empty()) Record::Note(npc, std::format("Changed the way other NPCs are{}.", same));
                 if (problems.empty()) {
                     Record::Note(npc, std::format("Checked in view: looks as picked. Face file loaded: {}; its head is drawn with: {}.", loaded, shapes.empty() ? "nothing read" : shapes));
                 }
-                Record::Write(npc, "when it came into view");
+                if (!Record::Write(npc, "when it came into view", same)) {
+                    return;  // nothing unusual: its one line says it all
+                }
+                // Everything on its head and body and where each file came from, once per change (main thread only).
+                const Record::Scope none(std::string_view{});
+                static std::unordered_map<RE::FormID, std::set<std::string>> written;
+                if (auto& last = written[npc->GetFormID()]; last != drawnFiles) {
+                    last = drawnFiles;
+                    Record::Group(std::format("In game, {} {} as drawn", npc->GetName(), Record::Key(npc)), { drawnFiles.begin(), drawnFiles.end() });
+                }
+                // RaceMenu's body morphs, asked of RaceMenu (they come back later, and go in their own list).
+                static const bool raceMenu = GetModuleHandleW(L"skee64.dll") != nullptr;
+                if (const auto actor = raceMenu ? handle.get() : nullptr) {
+                    CallNiOverride("GetMorphNames"sv, RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(actor.get())),
+                        RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor>{ new MorphNames(handle, std::format("{} {}", npc->GetName(), Record::Key(npc))) });
+                }
             });
         }
 
         // Checks are made a while after an NPC appears: its head loads after it does.
-        constexpr auto kCheckDelay = std::chrono::seconds(10);
+        constexpr auto kCheckDelay = std::chrono::seconds(5);
 
         // Runs a task on the main thread after kCheckDelay. One waiting thread for all of them, however many NPCs appear.
         void Later(std::function<void()> a_task)
@@ -1277,56 +1548,106 @@ namespace NAM::Picks
             wake.notify_one();
         }
 
-        // A picked NPC coming into view: its values once more, in case a save brought back old ones.
+        // NPCs waiting for their check: the reference and its NPC (the game gives a gone NPC's reference ID to the next one
+        // it spawns), and whether it was drawn when NAM noticed it (main thread only).
+        using InWorld = std::pair<RE::FormID, const RE::TESNPC*>;
+        std::map<InWorld, bool> g_waiting;
+
+        // 5 seconds after it came into view. Until NAM's files are read (on their own thread, as the game starts),
+        // the check waits another 5 seconds rather than stopping the game to read them.
+        void CheckLater(RE::ActorHandle a_handle, InWorld a_who, RE::TESNPC* a_npc)
+        {
+            Later([handle = a_handle, who = a_who, npc = a_npc] {
+                if (!Record::Ready()) {
+                    CheckLater(handle, who, npc);
+                    return;
+                }
+                g_waiting.erase(who);
+                auto        shown = handle.get();
+                const auto* look = shown && shown->Get3D() ? LookFor(shown.get()) : nullptr;
+                if (look) {
+                    LogChanged(*look, "5 seconds after it came into view");
+                    Check(shown.get(), *look);  // writes its record once the checks are done
+                } else {
+                    // Out of view again before it could be checked: what NAM kept about it is written all the same.
+                    Record::Write(npc, "when it came into view (gone from view before it could be checked)");
+                }
+            });
+        }
+
+        // A picked NPC coming into view: its values once more, in case a save brought back old ones. The game's own "loaded"
+        // event and the hook below both come here for the same NPC: one line and one check between them (main thread only).
+        void Appeared(RE::Actor* a_actor)
+        {
+            const auto  handle = a_actor->GetHandle();
+            const InWorld who{ a_actor->GetFormID(), a_actor->GetActorBase() };
+            const bool  drawn = a_actor->Get3D() != nullptr;
+            const auto  waiting = g_waiting.find(who);
+            const bool  noticed = waiting != g_waiting.end();
+            if (const auto* look = LookFor(a_actor)) {
+                auto* npc = look->npc;
+                Record::Seen(npc);
+                const Record::Scope working(npc);
+                if (!noticed) {
+                    SKSE::log::info("{} came into view: giving its look.", npc->GetName());
+                    Record::Note(npc, "Came into view: given its look again.");
+                }
+                LogChanged(*look, "when it came into view");
+                // Drawn again only when something it gives was different: one already as NAM gives it is drawn right.
+                if (Looks::Apply(*look)) {
+                    SKSE::GetTaskInterface()->AddTask([handle] { Redraw(handle.get().get()); });
+                }
+                if (!noticed) {
+                    g_waiting.emplace(who, drawn);
+                    CheckLater(handle, who, npc);
+                }
+            }
+            // Painted once, unless it wasn't drawn yet the first time.
+            if (!noticed || !waiting->second) {
+                if (noticed) waiting->second = drawn;
+                Overlays(handle);
+            }
+        }
+
+        // The game says an NPC loaded only for those with a script on them, so NAM also
+        // notices each one where the game makes its body, which it does for every NPC however it got into the world.
+        struct MakeBody
+        {
+            static RE::NiAVObject* Hook(RE::Character* a_actor, bool a_background)
+            {
+                auto* body = original(a_actor, a_background);
+                // Any thread: what follows runs on the main one, next frame.
+                if (const auto handle = a_actor->GetHandle()) {
+                    SKSE::GetTaskInterface()->AddTask([handle] {
+                        if (const auto actor = handle.get()) Appeared(actor.get());
+                    });
+                }
+                return body;
+            }
+
+            static inline REL::Relocation<decltype(&Hook)> original;
+        };
+
+        void HookMakeBody()
+        {
+            constexpr std::size_t kLoad3D = 0x6A;
+            REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_Character[0] };
+            static const void* original = nullptr;
+            Hooks::Watch("the game making an NPC's body", Hooks::Kind::kPointer, reinterpret_cast<const void*>(vtable.address() + kLoad3D * sizeof(void*)), &original);
+            MakeBody::original = vtable.write_vfunc(kLoad3D, MakeBody::Hook);
+            original = reinterpret_cast<const void*>(MakeBody::original.address());
+        }
+
+        // The game's own word that an NPC loaded. Kept beside the hook, for one whose body the game never makes.
         class Appearing : public RE::BSTEventSink<RE::TESObjectLoadedEvent>
         {
         public:
             RE::BSEventNotifyControl ProcessEvent(const RE::TESObjectLoadedEvent* a_event, RE::BSTEventSource<RE::TESObjectLoadedEvent>*) override
             {
-                if (!a_event || !a_event->loaded) {
-                    return RE::BSEventNotifyControl::kContinue;
-                }
-                auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_event->formID);
-                auto* npc = actor ? actor->GetActorBase() : nullptr;
-                if (const auto it = npc ? g_byNpc.find(npc) : g_byNpc.end(); it != g_byNpc.end()) {
-                    Record::Seen(npc);
-                    const Record::Scope working(npc);
-                    SKSE::log::info("{} came into view: giving its look.", npc->GetName());
-                    Record::Note(npc, "Came into view: given its look again.");
-                    LogChanged(*it->second, "when it came into view");
-                    const auto handle = actor->GetHandle();
-                    // Drawn again only when something it gives was different: one already as NAM gives it is drawn right.
-                    if (Looks::Apply(*it->second)) {
-                        SKSE::GetTaskInterface()->AddTask([handle] { Redraw(handle.get().get()); });
-                    }
-                    CheckLater(handle, npc);
-                }
-                if (actor) {
-                    Overlays(actor->GetHandle());
+                if (a_event && a_event->loaded) {
+                    if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_event->formID)) Appeared(actor);
                 }
                 return RE::BSEventNotifyControl::kContinue;
-            }
-
-        private:
-            // 10 seconds after it came into view. Until NAM's files are read (on their own thread, as the game starts),
-            // the check waits another 10 seconds rather than stopping the game to read them.
-            static void CheckLater(RE::ActorHandle a_handle, RE::TESNPC* a_npc)
-            {
-                Later([handle = a_handle, npc = a_npc] {
-                    if (!Record::Ready()) {
-                        CheckLater(handle, npc);
-                        return;
-                    }
-                    auto shown = handle.get();
-                        const auto found = shown && shown->Get3D() ? g_byNpc.find(shown->GetActorBase()) : g_byNpc.end();
-                        if (found != g_byNpc.end()) {
-                            LogChanged(*found->second, "10 seconds after it came into view");
-                            Check(shown.get(), *found->second);  // writes its record once the checks are done
-                        } else {
-                            // Out of view again before it could be checked: what NAM kept about it is written all the same.
-                            Record::Write(npc, "when it came into view (gone from view before it could be checked)");
-                        }
-                    });
             }
         };
 
@@ -1445,8 +1766,11 @@ namespace NAM::Picks
             }
             ApplyAll();
             Voices::Set(std::move(speaksAs));
+            Skeletons::Set(g_looks);
+            KidBodies::Set(g_looks);
             ReadPainted();
 
+            HookMakeBody();
             static Appearing appearing;
             if (auto* events = RE::ScriptEventSourceHolder::GetSingleton()) {
                 events->AddEventSink<RE::TESObjectLoadedEvent>(&appearing);
@@ -1488,6 +1812,24 @@ namespace NAM::Picks
                 break;
             }
         }
+    }
+
+    bool IsListed(const RE::TESNPC* a_npc)
+    {
+        if (g_byNpc.contains(const_cast<RE::TESNPC*>(a_npc))) return true;
+        const auto* looks = g_list ? (*g_list)["looks"].as_array() : nullptr;
+        if (!looks) return false;
+        for (const auto& node : *looks) {
+            const auto* entry = node.as_table();
+            const auto  target = entry ? (*entry)["target"].value<std::string>() : std::nullopt;
+            if (target && Forms::Lookup(*target) == a_npc) return true;
+        }
+        return false;
+    }
+
+    std::string Describe(const RE::BGSHeadPart* a_part)
+    {
+        return std::format("{} {} ({})", KindOf(a_part), a_part->formEditorID.c_str(), FromMod(a_part));
     }
 
     void Start()

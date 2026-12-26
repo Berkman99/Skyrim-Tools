@@ -25,8 +25,12 @@ public sealed partial class AddOnGroupView(string faceMod, IReadOnlyList<AddOnOp
     public bool HasUnlikely => Unlikely.Count > 0;
     public string UnlikelyHeader => NamText.Get("Add-ons window / Probably not add-ons", ("count", Unlikely.Count));
 
-    /// <summary>The folded line is open (it starts open when one of them is ticked).</summary>
-    [ObservableProperty] private bool _isUnlikelyOpen = options.Any(o => o.Note != null && o.IsTicked);
+    /// <summary>The folded line is open (it starts open when one of them is ticked, or you left it open).</summary>
+    [ObservableProperty] private bool _isUnlikelyOpen = options.Any(o => o.Note != null && o.IsTicked) || ViewMemory.Shared?.List(Opened).Contains(faceMod) == true;
+
+    private const string Opened = Core.Settings.ViewState.Open + "Add-ons window/Unlikely";
+
+    partial void OnIsUnlikelyOpenChanged(bool value) => ViewMemory.Shared?.Set(Opened, FaceMod, value);
 }
 
 /// <summary>

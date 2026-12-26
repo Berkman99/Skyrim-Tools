@@ -5,6 +5,7 @@
 
 #include "Files/Archive.h"
 #include "Log/Hooks.h"
+#include "Files/MeshNames.h"
 #include "Log/Trail.h"
 
 #include <Windows.h>
@@ -22,6 +23,11 @@ namespace NAM::Files::Redirect
         {
             std::wstring file;   // the loose file, or the archive
             std::string  entry;  // the file's path inside the archive; empty for a loose file
+            std::string  mod;    // a mesh NAM changed at Save (it's in NAM's own folder): the mod it's from
+
+            // A mesh naming files others use too: the names it gets instead, which only the picked NPCs' meshes ask for.
+            // The mod's own file stays as it is: the names change as the game opens it.
+            MeshNames::Names names;
         };
 
         // Data-relative path (lower case, backslashes) -> where it is.
@@ -84,8 +90,9 @@ namespace NAM::Files::Redirect
 
         // Listed files no longer served (their NPC is left as the game has it). The list is read before the game
         // starts loading, so the game may already be asking for files when an NPC is found to lack something.
-        std::unordered_set<std::string> g_dropped;
+        std::unordered_map<std::string, std::string> g_dropped;  // -> why
         std::shared_mutex               g_droppedLock;
+        std::atomic_bool                        g_listed = false;  // the game's own list of loose files has NAM's in it
         std::atomic_int                         g_logged = 0;
         std::atomic_uint                        g_opened = 0;
 
@@ -185,12 +192,57 @@ namespace NAM::Files::Redirect
         const Target* Find(const char* a_path) { return a_path ? Find(std::string_view{ a_path }) : nullptr; }
         const Target* Find(const wchar_t* a_path) { return a_path ? Find(Narrow(a_path)) : nullptr; }
 
-        // A file inside an archive is read from the archive into memory and
+        // The whole file of a target whose bytes aren't the game's to read as they are: one in an archive, or a mesh that
+        // gets other names.
+        std::optional<std::vector<char>> Bytes(const Target& a_target)
+        {
+            std::optional<std::vector<char>> bytes;
+            if (!a_target.entry.empty()) {
+                bytes = Archive::Read(a_target.file, a_target.entry);
+            } else {
+                const auto file = g_createFileW(a_target.file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                    OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+                if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+                LARGE_INTEGER size{};
+                DWORD         read = 0;
+                if (GetFileSizeEx(file, &size) && size.QuadPart < (1ll << 31)) {
+                    bytes.emplace(static_cast<std::size_t>(size.QuadPart));
+                    if (!ReadFile(file, bytes->data(), static_cast<DWORD>(bytes->size()), &read, nullptr) || read != bytes->size()) bytes.reset();
+                }
+                CloseHandle(file);
+            }
+            if (!bytes || a_target.names.empty()) return bytes;
+            if (auto renamed = MeshNames::Rename(*bytes, a_target.names)) return renamed;
+            static std::mutex                        lock;
+            static std::unordered_set<const Target*> said;
+            if (std::scoped_lock once(lock); said.insert(&a_target).second) {
+                SKSE::log::warn("{}{} can't be read as a mesh of Skyrim's: it's given as it is, with your mod list's files where others use them too.",
+                    Narrow(a_target.file.c_str()), a_target.entry.empty() ? "" : " (" + a_target.entry + " in it)");
+            }
+            return bytes;
+        }
+
+        // The size the game gets a mesh with other names at: worked out once.
+        std::optional<std::uint64_t> RenamedSize(const Target& a_target)
+        {
+            static std::mutex                                        lock;
+            static std::unordered_map<const Target*, std::uint64_t> sizes;
+            {
+                std::scoped_lock known(lock);
+                if (const auto it = sizes.find(&a_target); it != sizes.end()) return it->second;
+            }
+            const auto bytes = Bytes(a_target);
+            if (!bytes) return std::nullopt;
+            std::scoped_lock add(lock);
+            return sizes[&a_target] = bytes->size();
+        }
+
+        // Such a file is read into memory and
         // handed to the game as a temporary file that Windows deletes as soon
         // as the game closes it (it normally never leaves memory).
-        HANDLE OpenFromArchive(const Target& a_target, DWORD a_access, DWORD a_share, LPSECURITY_ATTRIBUTES a_security, DWORD a_flags)
+        HANDLE OpenFromMemory(const Target& a_target, DWORD a_access, DWORD a_share, LPSECURITY_ATTRIBUTES a_security, DWORD a_flags)
         {
-            const auto bytes = Archive::Read(a_target.file, a_target.entry);
+            const auto bytes = Bytes(a_target);
             if (!bytes) {
                 SetLastError(ERROR_FILE_NOT_FOUND);
                 return INVALID_HANDLE_VALUE;
@@ -198,8 +250,28 @@ namespace NAM::Files::Redirect
             wchar_t folder[MAX_PATH]{};
             GetTempPathW(MAX_PATH, folder);
             const auto temp = std::format(L"{}NAM {}-{}{}", folder, GetCurrentProcessId(), ++g_opened,
-                std::filesystem::path(a_target.entry).extension().wstring());
+                (a_target.entry.empty() ? std::filesystem::path(a_target.file) : std::filesystem::path(a_target.entry)).extension().wstring());
 
+            // The game reads from the handle the file was written with: opening it a second time takes Windows ten times as
+            // long. Only a game asking for a special way of reading gets a handle of its own.
+            if ((a_flags & (FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING)) == 0) {
+                const auto file = g_createFileW(temp.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, a_security,
+                    CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+                if (file == INVALID_HANDLE_VALUE) {
+                    return INVALID_HANDLE_VALUE;
+                }
+                DWORD      done = 0;
+                const bool whole = WriteFile(file, bytes->data(), static_cast<DWORD>(bytes->size()), &done, nullptr) && done == bytes->size();
+                if (!whole || SetFilePointer(file, 0, nullptr, FILE_BEGIN) == INVALID_SET_FILE_POINTER) {
+                    const auto error = GetLastError();
+                    CloseHandle(file);
+                    SKSE::log::warn("Couldn't hand the game {} (Windows error {}).", Narrow(a_target.file.c_str()), error);
+                    SetLastError(error);
+                    return INVALID_HANDLE_VALUE;
+                }
+                SetLastError(ERROR_SUCCESS);
+                return file;
+            }
             const auto writer = g_createFileW(temp.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                 CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
             if (writer == INVALID_HANDLE_VALUE) {
@@ -224,9 +296,9 @@ namespace NAM::Files::Redirect
                 std::scoped_lock lock(g_openedLock);
                 g_openedByGame.insert(&a_target);
             }
-            return a_target.entry.empty()
+            return a_target.entry.empty() && a_target.names.empty()
                        ? g_createFileW(a_target.file.c_str(), a_access, a_share, a_security, a_disposition, a_flags, a_template)
-                       : OpenFromArchive(a_target, a_access, a_share, a_security, a_flags);
+                       : OpenFromMemory(a_target, a_access, a_share, a_security, a_flags);
         }
 
         // Size and dates of a served file: a loose file's own, or the archive's
@@ -236,8 +308,8 @@ namespace NAM::Files::Redirect
             if (!g_getAttributesExW(a_target.file.c_str(), GetFileExInfoStandard, &a_data)) {
                 return false;
             }
-            if (!a_target.entry.empty()) {
-                const auto size = Archive::Size(a_target.file, a_target.entry);
+            if (!a_target.entry.empty() || !a_target.names.empty()) {
+                const auto size = a_target.names.empty() ? Archive::Size(a_target.file, a_target.entry) : RenamedSize(a_target);
                 if (!size) {
                     return false;
                 }
@@ -570,6 +642,7 @@ namespace NAM::Files::Redirect
                     }
                 }
                 if (added > 0) {
+                    g_listed = true;
                     SKSE::log::info("Listed {} face files under {} as loose files.", added, a_path);
                 }
                 Trail::Note("Loose file listing ends");
@@ -645,6 +718,14 @@ namespace NAM::Files::Redirect
                     if (why.empty() || why.starts_with("not used")) why = std::format("not used: it's the next-in-line face from {}, and {} is the one chosen", (*entry)["choice_mod"].value_or(""s), ChosenFor(*entry));
                     continue;
                 }
+                // Not the face mod's own (a mod it needs has it): only while the mod list doesn't give the file.
+                if (const auto* unless = (*entry)["unless"].as_array()) {
+                    const bool on = g_modsOn && std::ranges::any_of(*unless, [](const auto& mod) { return g_modsOn->contains(LowerText(mod.value_or(std::string{}))); });
+                    if (on || ListLoose::IsLooseFile("Data\\" + std::string{ tail })) {
+                        why = "left to the mod list, which has it";
+                        continue;
+                    }
+                }
                 auto path = std::filesystem::path(Wide(*from));
                 if (!std::filesystem::exists(path)) {
                     // The mod was renamed since Save: found again by its Nexus ID, the file at the same place in it.
@@ -662,20 +743,27 @@ namespace NAM::Files::Redirect
                         path = *moved;
                     }
                 }
+                // Was, now, was, now...
+                MeshNames::Names names;
+                if (const auto* list = (*entry)["names"].as_array()) {
+                    for (std::size_t i = 0; i + 1 < list->size(); i += 2) {
+                        names.emplace_back(Lower((*list)[i].value_or(std::string{})), (*list)[i + 1].value_or(std::string{}));
+                    }
+                }
                 why = std::format("served from {}{}", Narrow(path.lexically_normal().c_str()), (*entry)["entry"].value<std::string>() ? " (in that archive)" : "");
-                g_targets[std::string{ tail }] = Target{ path.lexically_normal().wstring(), (*entry)["entry"].value_or(std::string{}) };
+                g_targets[std::string{ tail }] = Target{ path.lexically_normal().wstring(), (*entry)["entry"].value_or(std::string{}), (*entry)["made_from"].value_or(std::string{}), std::move(names) };
             }
         }
         SKSE::log::info("Face files listed: {} ({} missing).", g_targets.size(), missing);
     }
 
-    void Drop(std::string_view a_gamePath)
+    void Drop(std::string_view a_gamePath, std::string_view a_why)
     {
         const auto key = Lower(a_gamePath);
         const auto tail = Tail(key);
         if (g_targets.contains(std::string{ tail })) {
             std::unique_lock lock(g_droppedLock);
-            g_dropped.insert(std::string{ tail });
+            g_dropped.emplace(tail, a_why);
         }
     }
 
@@ -694,6 +782,12 @@ namespace NAM::Files::Redirect
         const auto key = Lower(a_gamePath);
         const auto tail = Tail(key);
         return !tail.empty() && g_missing.contains(std::string{ tail });
+    }
+
+    bool Gives(std::string_view a_gamePath)
+    {
+        const std::string tail{ Tail(Lower(a_gamePath)) };
+        return !tail.empty() && (g_targets.contains(tail) || g_missing.contains(tail));
     }
 
     bool IsChosen(const toml::table& a_entry)
@@ -726,6 +820,36 @@ namespace NAM::Files::Redirect
         return why;
     }
 
+    std::string WhyNotThere(std::string_view a_gamePath)
+    {
+        const std::string tail{ Tail(Lower(a_gamePath)) };
+        if (tail.empty() || ListLoose::IsLooseFile("Data\\" + tail)) {
+            return {};
+        }
+        if (const auto it = g_targets.find(tail); it != g_targets.end()) {
+            std::string why;
+            bool        dropped = false;
+            {
+                std::shared_lock lock(g_droppedLock);
+                if (const auto left = g_dropped.find(tail); left != g_dropped.end()) {
+                    dropped = true;
+                    why = left->second;
+                }
+            }
+            if (!dropped) {
+                if (Attributes(it->second) != INVALID_FILE_ATTRIBUTES) {
+                    return {};
+                }
+                return std::format("NAM gives it from {}{}, which isn't there anymore", Narrow(it->second.file.c_str()), it->second.entry.empty() ? "" : " (" + it->second.entry + " in it)");
+            }
+            // The game was told it's a loose file before NAM found it can't be used, so it looks nowhere else for it.
+            if (g_listed) {
+                return std::format("NAM told the game it has that file, then left it out ({}), so the game doesn't look for its own. This is NAM's problem", why);
+            }
+        }
+        return RE::BSResourceNiBinaryStream(tail).good() ? std::string{} : "no mod or archive has it";
+    }
+
     std::wstring ServedFrom(std::string_view a_gamePath)
     {
         const auto it = g_targets.find(std::string{ Tail(Lower(a_gamePath)) });
@@ -733,6 +857,12 @@ namespace NAM::Files::Redirect
             return {};
         }
         return it->second.entry.empty() ? it->second.file : it->second.file + L"|" + std::wstring(it->second.entry.begin(), it->second.entry.end());
+    }
+
+    std::string ServedFromMod(std::string_view a_gamePath)
+    {
+        const auto it = g_targets.find(std::string{ Tail(Lower(a_gamePath)) });
+        return it == g_targets.end() ? std::string{} : it->second.mod;
     }
 
     bool WasServed(std::string_view a_gamePath)

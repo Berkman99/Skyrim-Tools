@@ -10,6 +10,35 @@ namespace NAM::Forms
         // Forms made here (their plugin is off), by lower-case key. Written once at kDataLoaded.
         std::unordered_map<std::string, RE::TESForm*> g_made;
 
+        // The plugin each of those is from (for NAM.log).
+        std::unordered_map<const RE::TESForm*, std::string> g_madeFrom;
+
+        // Those that are copies of a face part for the NPCs of one face mod ("0x000D67~Skyrim.esm#NAM 1a2b3c4d").
+        std::unordered_set<const RE::TESForm*> g_copies;
+        constexpr std::string_view             kCopy = "#NAM ";
+
+        // A copy names a mesh at another path: what the game knew of the old one (its textures) isn't the new one's.
+        void SetMesh(RE::TESModel& a_model, const std::string& a_path)
+        {
+            if (_stricmp(a_model.model.c_str(), a_path.c_str()) != 0) {
+                a_model.textures = nullptr;
+                a_model.addons = nullptr;
+                a_model.numTextures = 0;
+                a_model.numAddons = 0;
+            }
+            a_model.SetModel(a_path.c_str());
+        }
+
+        void CopyModel(RE::TESModelTextureSwap& a_to, const RE::TESModelTextureSwap& a_from)
+        {
+            a_to.SetModel(a_from.model.c_str());
+            a_to.textures = a_from.textures;
+            a_to.addons = a_from.addons;
+            a_to.numTextures = a_from.numTextures;
+            a_to.alternateTextures = a_from.alternateTextures;
+            a_to.numAlternateTextures = a_from.numAlternateTextures;
+        }
+
         std::string Lower(std::string_view a_text)
         {
             std::string s{ a_text };
@@ -175,6 +204,7 @@ namespace NAM::Forms
             a_armor->race = Ref<RE::TESRace>(a_entry, "race");
             a_armor->bipedModelData.bipedObjectSlots = static_cast<RE::BIPED_MODEL::BipedObjectSlot>(a_entry["slots"].value_or(0u));
             a_armor->bipedModelData.armorType = static_cast<RE::BIPED_MODEL::ArmorType>(a_entry["armor_type"].value_or(2));
+            a_armor->armorAddons.clear();  // a copy of a skin has the original's
             EachRef<RE::TESObjectARMA>(a_entry, "addons", [&](auto* a) { a_armor->armorAddons.push_back(a); });
         }
 
@@ -188,10 +218,10 @@ namespace NAM::Forms
                 const auto* skins = a_entry["skins"].as_array();
                 const auto* priorities = a_entry["priorities"].as_array();
                 if (models && sex < models->size()) {
-                    a_addon->bipedModels[sex].SetModel((*models)[sex].value_or(std::string{}).c_str());
+                    SetMesh(a_addon->bipedModels[sex], (*models)[sex].value_or(std::string{}));
                 }
                 if (firsts && sex < firsts->size()) {
-                    a_addon->bipedModel1stPersons[sex].SetModel((*firsts)[sex].value_or(std::string{}).c_str());
+                    SetMesh(a_addon->bipedModel1stPersons[sex], (*firsts)[sex].value_or(std::string{}));
                 }
                 if (skins && sex < skins->size()) {
                     const auto text = (*skins)[sex].value_or(std::string{});
@@ -207,8 +237,32 @@ namespace NAM::Forms
                     a_addon->data.modelRange[sex] = (*sliders)[sex].value_or(false) ? 2 : 0;
                 }
             }
+            // The textures it has in place of its mesh's own: listed only for a kid's outfit, whose piece in the game can have
+            // another mod's.
+            if (const auto* swaps = a_entry["texture_swaps"].as_array()) {
+                for (std::size_t sex = 0; sex < 2 && sex < swaps->size(); ++sex) {
+                    auto& model = a_addon->bipedModels[sex];
+                    model.alternateTextures = nullptr;  // the original's own, shared with it
+                    model.numAlternateTextures = 0;
+                    const auto* list = (*swaps)[sex].as_array();
+                    if (!list || list->empty()) continue;
+                    using Swap = RE::TESModelTextureSwap::AlternateTexture;
+                    auto* made = RE::calloc<Swap>(list->size());  // the game keeps it as long as the piece, so it's never freed
+                    for (const auto& node : *list) {
+                        const auto* swap = node.as_table();
+                        auto*       set = swap ? Ref<RE::BGSTextureSet>(*swap, "set") : nullptr;
+                        if (!set) continue;
+                        auto& to = made[model.numAlternateTextures++];
+                        to.textureSet = set;
+                        to.index3D = (*swap)["index"].value_or(0u);
+                        to.name3D = Text(*swap, "shape").c_str();
+                    }
+                    model.alternateTextures = made;
+                }
+            }
             a_addon->data.detectionSoundValue = static_cast<std::int8_t>(a_entry["detection_sound"].value_or(0));
             a_addon->data.weaponAdjust = static_cast<float>(a_entry["weapon_adjust"].value_or(0.0));
+            a_addon->additionalRaces.clear();
             EachRef<RE::TESRace>(a_entry, "additional_races", [&](auto* r) { a_addon->additionalRaces.push_back(r); });
         }
     }
@@ -220,6 +274,38 @@ namespace NAM::Forms
         }
         const auto it = g_made.find(Lower(a_text));
         return it == g_made.end() ? nullptr : it->second;
+    }
+
+    RE::TESObjectARMA* CopyOf(RE::TESObjectARMA* a_piece)
+    {
+        auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::TESObjectARMA>();
+        auto* copy = factory ? factory->Create() : nullptr;
+        if (!copy) {
+            return nullptr;
+        }
+        copy->race = a_piece->race;
+        copy->bipedModelData = a_piece->bipedModelData;
+        copy->data = a_piece->data;
+        for (std::size_t sex = 0; sex < RE::SEXES::kTotal; ++sex) {
+            CopyModel(copy->bipedModels[sex], a_piece->bipedModels[sex]);
+            CopyModel(copy->bipedModel1stPersons[sex], a_piece->bipedModel1stPersons[sex]);
+            copy->skinTextures[sex] = a_piece->skinTextures[sex];
+            copy->skinTextureSwapLists[sex] = a_piece->skinTextureSwapLists[sex];
+        }
+        for (auto* other : a_piece->additionalRaces) {
+            copy->additionalRaces.push_back(other);
+        }
+        copy->footstepSet = a_piece->footstepSet;
+        copy->artObject = a_piece->artObject;
+        return copy;
+    }
+
+    bool IsCopy(const RE::TESForm* a_form) { return g_copies.contains(a_form); }
+
+    std::string MadeFrom(const RE::TESForm* a_form)
+    {
+        const auto it = g_madeFrom.find(a_form);
+        return it == g_madeFrom.end() ? std::string{} : it->second;
     }
 
     void Load(const toml::table& a_list)
@@ -240,16 +326,30 @@ namespace NAM::Forms
             if (key.empty() || LookupLoaded(key)) {
                 continue;
             }
-            auto* form = MakeOfType(Text(*entry, "type"));
+            // A copy starts as the part in the game, when its plugin is on (it has more than the list says).
+            const auto  copied = key.find(kCopy);
+            const auto  type = Text(*entry, "type");
+            auto*       original = copied == std::string::npos ? nullptr : LookupLoaded(std::string_view{ key }.substr(0, copied));
+            RE::TESForm* form = nullptr;
+            if (auto* piece = original ? original->As<RE::TESObjectARMA>() : nullptr) {
+                form = CopyOf(piece);
+            } else {
+                form = MakeOfType(type);
+                if (auto* skin = original && form ? original->As<RE::TESObjectARMO>() : nullptr) form->Copy(skin);
+            }
             if (!form) {
-                SKSE::log::warn("Couldn't make {} ({}).", key, Text(*entry, "type"));
+                SKSE::log::warn("Couldn't make {} ({}).", key, type);
                 continue;
             }
             // Face meshes name each shape after its head part's editor ID.
             if (const auto editor_id = Text(*entry, "editor_id"); !editor_id.empty()) {
-                form->SetFormEditorID(editor_id.c_str());
+                // A copy has its original's name, on itself only: the game's own list of names keeps the original.
+                if (copied == std::string::npos) form->SetFormEditorID(editor_id.c_str());
+                else if (auto* part = form->As<RE::BGSHeadPart>()) part->formEditorID = editor_id.c_str();
             }
             g_made[Lower(key)] = form;
+            g_madeFrom[form] = key.substr(key.find('~') + 1, copied == std::string::npos ? copied : copied - key.find('~') - 1);
+            if (copied != std::string::npos) g_copies.insert(form);
             made.emplace_back(form, entry);
         }
 
@@ -269,7 +369,7 @@ namespace NAM::Forms
             }
         }
 
-        SKSE::log::info("Forms made for faces whose mod is off: {}.", made.size());
+        SKSE::log::info("Forms made for faces whose mod is off: {}, for the picked NPCs only: {}.", made.size() - g_copies.size(), g_copies.size());
 
     }
 }

@@ -14,15 +14,17 @@ public static class ListScrolling
     /// </summary>
     public static void ShowFirstIfHidden(ListBox list, object? item)
     {
-        if (item == null) return;
-        list.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
-        {
-            if (!list.IsLoaded || Scroller(list) is not { } viewer) return;
-            var index = list.Items.IndexOf(item);
-            if (index < 0) return;
-            if (!NeedsScroll(index, viewer.VerticalOffset, viewer.ViewportHeight)) return;
-            viewer.ScrollToVerticalOffset(index);
-        });
+        if (item != null) list.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () => ShowFirstIfHiddenNow(list, item));
+    }
+
+    /// <summary>The same at once, for a list that has caught up already.</summary>
+    public static void ShowFirstIfHiddenNow(ListBox list, object? item)
+    {
+        if (item == null || !list.IsLoaded || Scroller(list) is not { } viewer) return;
+        var index = list.Items.IndexOf(item);
+        if (index < 0) return;
+        if (!NeedsScroll(index, viewer.VerticalOffset, viewer.ViewportHeight)) return;
+        viewer.ScrollToVerticalOffset(index);
     }
 
     /// <summary>The row at <paramref name="index"/> isn't among the rows on screen (the last one, cut off, doesn't count).</summary>
