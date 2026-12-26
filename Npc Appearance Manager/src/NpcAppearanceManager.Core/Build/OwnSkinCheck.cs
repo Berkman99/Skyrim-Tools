@@ -9,7 +9,7 @@ namespace NpcAppearanceManager.Core.Build;
 /// <summary>
 /// "Use own skin": whether your skin fits each face, worked out when NAM opens (not at Save), so Settings' list is right
 /// straight away. The same as Save works it out: a head laid out differently from the game's (COTR-style) doesn't fit,
-/// nor do Khajiit and Argonians, nor a face that already uses your skin. What each face mesh has is remembered with what
+/// nor do kids, Khajiit and Argonians, nor a face that already uses your skin. What each face mesh has is remembered with what
 /// Save remembers, so a face is only opened the first time.
 /// </summary>
 public static class OwnSkinCheck
@@ -18,7 +18,7 @@ public static class OwnSkinCheck
     public sealed record Face(NpcLook Look, FormKey Npc, bool Copied);
 
     /// <summary>Which way of telling a fit the answers kept in settings come from; a new one looks at every face again.</summary>
-    public const int Rule = 3; // 2: wrinkle maps aren't skin; 3: only the face's skin counts, not the body
+    public const int Rule = 6; // 2: wrinkle maps aren't skin; 3: only the face's skin counts, not the body; 4: a face mod's skin for everyone counts; 5: heads are compared with the game's own, whatever a mod made of the race; 6: kids are left out
 
     public static Dictionary<string, OwnSkinFit> Check(GameSetup setup, PluginCache plugins, IReadOnlyCollection<Face> faces, string savedFolder,
         CancellationToken ct = default)
@@ -45,15 +45,30 @@ public static class OwnSkinCheck
             winners[key] = record;
             return record;
         }
+        // As the game itself has it, whatever a mod made of it; one only mods have, as they have it.
+        var gamePlugins = setup.LoadOrder.Where(p => PluginNames.IsBaseMaster(p.FileName.String)).Select(p => plugins.Get(p.FileName.String)).OfType<ISkyrimModGetter>().Reverse().ToList();
+        T? OfGame<T>(FormKey key, Func<ISkyrimModGetter, FormKey, T?> get) where T : class =>
+            gamePlugins.Select(m => get(m, key)).FirstOrDefault(r => r != null) ?? Winning(key, get);
         var heads = new Dictionary<(FormKey, bool), PicksWriter.Source?>();
         PicksWriter.Source? GameHead(IRaceGetter race, bool female)
         {
             if (heads.TryGetValue((race.FormKey, female), out var known)) return known;
-            var mesh = (female ? race.HeadData?.Female : race.HeadData?.Male)?.HeadParts
-                .Select(p => Winning(p.Head.FormKey, (m, k) => m.HeadParts.RecordCache.TryGetValue(k)))
+            var its = OfGame(race.FormKey, PluginRecords.Race) ?? race;
+            var mesh = (female ? its.HeadData?.Female : its.HeadData?.Male)?.HeadParts
+                .Select(p => OfGame(p.Head.FormKey, (m, k) => m.HeadParts.RecordCache.TryGetValue(k)))
                 .FirstOrDefault(p => p?.Type == HeadPart.TypeEnum.Face)?.Model?.File.GivenPath;
             return heads[(race.FormKey, female)] = mesh is { Length: > 0 }
                 ? GameFile(mesh.StartsWith(@"meshes\", StringComparison.OrdinalIgnoreCase) ? mesh : @"meshes\" + mesh) : null;
+        }
+
+        // A face mod with a skin file of its own in place of the game's: its NPCs get that one at Save, not yours.
+        var replaced = new Dictionary<(string, string), bool>();
+        bool Replaces(NpcLook look, string path)
+        {
+            if (look.Source.Mod.IsGameDataFolder) return false;
+            if (!replaced.TryGetValue((look.Source.Mod.Path, path), out var known))
+                replaced[(look.Source.Mod.Path, path)] = known = PicksWriter.FindIn(look.Source.Mod, path) is { } own && GameFile(path) is { } game && !OwnFiles.Same(own, game);
+            return known;
         }
 
         foreach (var (look, npc, copied) in faces)
@@ -73,10 +88,10 @@ public static class OwnSkinCheck
             var raceOf = copied ? onto : record;
             var race = raceOf.Race.IsNull ? null : Winning(raceOf.Race.FormKey, PluginRecords.Race);
             var female = raceOf.Configuration.Flags.HasFlag(NpcConfiguration.Flag.Female);
-            var gameHead = race == null || OwnSkin.IsBeast(race) ? null : GameHead(race, female);
+            var gameHead = race == null || OwnSkin.KeepsItsSkin(race) ? null : GameHead(race, female);
             var gameLayout = gameHead != null ? OwnSkin.SameSkinLayout(nif, gameHead) : (bool?)null;
             found[key] = gameLayout == false ? OwnSkinFit.OwnHead
-                : gameLayout == true && !OwnSkin.HasGameSkin(nif, GameHas) ? OwnSkinFit.Fits
+                : gameLayout == true && !OwnSkin.HasGameSkin(nif, path => GameHas(path) && !Replaces(look, path)) ? OwnSkinFit.Fits
                 : OwnSkinFit.Other;
         }
         NifCache.End();

@@ -1,19 +1,21 @@
 <UserControl x:Class="NpcAppearanceManager.App.Views.BuildView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:t="clr-namespace:NpcAppearanceManager.App.Views"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             t:Remember.Page="Summary" t:Remember.In="{Binding Memory}">
     <UserControl.Resources>
         <!-- One face: its picture in a rounded frame, with its name and mod under it (like Pick faces' cards) -->
         <DataTemplate x:Key="Face">
-            <Border Width="124" Height="152" CornerRadius="4" Background="{StaticResource PictureBackBrush}">
+            <Border Width="124" Height="124" CornerRadius="4" Background="{StaticResource PictureBackBrush}">
                 <Grid>
                     <Border CornerRadius="4">
                         <Border.Background>
-                            <ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill" />
+                            <ImageBrush ImageSource="{Binding Image}" Stretch="Uniform" />
                         </Border.Background>
                     </Border>
                     <t:Words Text="{Binding PictureStatus}" ToolTip="{Binding PictureStatusHover}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" TextAlignment="Center"
                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8"
                                Visibility="{Binding PictureStatus, Converter={StaticResource NullToCollapsed}}" />
+                    <t:FaceFinderCorner><ContentControl Style="{StaticResource FaceFinderLabel}" /></t:FaceFinderCorner>
                 </Grid>
             </Border>
         </DataTemplate>
@@ -35,7 +37,7 @@
                     </StackPanel>
                     <Path Grid.Column="1" Data="M 0,8 L 18,8 M 11,1 L 18,8 L 11,15" Stroke="{StaticResource AccentBrush}" StrokeThickness="2"
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                          HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,68,0,0" />
+                          HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,54,0,0" />
                     <StackPanel Grid.Column="2">
                         <Grid>
                             <ContentControl Content="{Binding After}" ContentTemplate="{StaticResource Face}" />
@@ -63,7 +65,7 @@
         </DataTemplate>
 
         <ItemsPanelTemplate x:Key="Wrap">
-            <WrapPanel />
+            <t:CardPanel />
         </ItemsPanelTemplate>
 
         <!-- A folded line: ▸ when closed, ▾ when open; a click opens or closes it -->
@@ -119,7 +121,7 @@
             </Grid.ColumnDefinitions>
             <DockPanel>
                 <t:Words DockPanel.Dock="Top" Text="{Binding PickedTitle}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer x:Name="PickedFaces" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
                         <!-- Your own picks first -->
                         <ItemsControl ItemsSource="{Binding Picked}" ItemTemplate="{StaticResource Entry}" ItemsPanel="{StaticResource Wrap}" />
@@ -139,7 +141,7 @@
             </DockPanel>
             <DockPanel Grid.Column="2">
                 <t:Words DockPanel.Dock="Top" Text="{Binding CopiedTitle}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer x:Name="CopiedFaces" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <ItemsControl ItemsSource="{Binding Copied}" ItemTemplate="{StaticResource Entry}" ItemsPanel="{StaticResource Wrap}" />
                 </ScrollViewer>
             </DockPanel>
@@ -150,7 +152,7 @@
             <StackPanel Margin="0,0,0,12" Visibility="{Binding ToInstall.Count, Converter={StaticResource NullToCollapsed}}">
                 <t:Words Text="{t:T 'Summary / Install these first'}" FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}"
                            ToolTip="{t:T 'Summary / Install them: this list updates by… (tooltip)'}" />
-                <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
+                <ScrollViewer x:Name="InstallFirst" MaxHeight="140" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
                     <ItemsControl ItemsSource="{Binding ToInstall}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -167,6 +169,25 @@
                                         <t:Words Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
                                     </DockPanel>
                                     <t:Words Text="{Binding NpcList}" Style="{StaticResource Muted}" FontSize="11" Margin="12,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+
+            <!-- Picked faces the last Save left out, folded: a line per reason, with their mods and NPCs -->
+            <StackPanel Margin="0,0,0,4" Visibility="{Binding NotUsed.Count, Converter={StaticResource NullToCollapsed}}">
+                <ToggleButton Style="{StaticResource Fold}" IsChecked="{Binding IsNotUsedOpen}" Content="{Binding NotUsedTitle}" Foreground="{StaticResource WarningBrush}"
+                              ToolTip="{t:T 'Summary / Faces not used (tooltip)'}" />
+                <ScrollViewer x:Name="NotUsedFaces" MaxHeight="140" VerticalScrollBarVisibility="Auto" Margin="16,0,0,8"
+                              Visibility="{Binding IsNotUsedOpen, Converter={StaticResource BoolToVisibility}}">
+                    <ItemsControl ItemsSource="{Binding NotUsed}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,0,0,6">
+                                    <t:Words Text="{Binding Text}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <t:Words Text="{Binding Npcs}" Style="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" />
                                 </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>

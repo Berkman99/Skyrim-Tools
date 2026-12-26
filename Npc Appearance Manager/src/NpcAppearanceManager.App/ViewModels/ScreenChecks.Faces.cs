@@ -50,7 +50,7 @@ internal sealed partial class ScreenChecks
             case Page.Npcs: Add("Pick faces", c.Tiles); break;
             case Page.Copy when main.CopyFaces is { } f: Add("Copy faces", f.Tiles); break;
             case Page.Build when main.Build is { } b:
-                Add("Summary", b.Picked.Concat(b.Copied).Concat(b.UseGroups.Concat(b.DontUseGroups).SelectMany(g => g.Entries))
+                Add("Summary", b.Picked.Concat(b.Copied).Concat(b.UseGroups.Concat(b.DontUseGroups).SelectMany(g => g.Entries.Made))
                     .SelectMany(e => new[] { e.Before, e.After }).OfType<LookTileViewModel>().Distinct(), badges: false);
                 break;
         }
@@ -74,6 +74,7 @@ internal sealed partial class ScreenChecks
         var (page, s) = (main.SettingsPage, main.Settings);
         var wrong = new List<string>();
         void Same<T>(string what, T shown, T saved) { if (!EqualityComparer<T>.Default.Equals(shown, saved)) wrong.Add($"{what} shows {shown}, saved is {saved}"); }
+        Same("Hide page descriptions", page.HidePageDescriptions, s.HidePageDescriptions);
         Same("Use FaceFinder", page.UseFaceFinder, s.UseFaceFinder);
         Same("Download all FaceFinder mugshots", page.DownloadAllFaceFinder, s.DownloadAllFaceFinder);
         Same("Hide mods not installed", page.HideNotInstalled, s.HideNotInstalled);
@@ -81,9 +82,10 @@ internal sealed partial class ScreenChecks
         Same("Exclude height", page.ExcludeHeight, s.ExcludeHeight);
         Same("Renderer", page.Generator.Kind, s.Generator);
         Same("Mod manager", page.Manager.Kind, main.Manager);
-        Same("Picks profile", page.PicksProfile?.Id, s.PicksProfileInUse?.Id);
+        Same("NAM profile", page.PicksProfile?.Id, s.PicksProfileInUse?.Id);
         foreach (var row in page.OwnSkinMods)
             Same($"Use own skin for {row.Mod}", row.IsTicked, main.Selections.OwnSkinMods.Contains(row.Mod, StringComparer.OrdinalIgnoreCase));
+        Same("Hidden mods", string.Join(", ", page.HiddenMods.Select(m => m.Mod)), string.Join(", ", SettingsViewModel.InOrder(main.Selections.HiddenMods)));
         if (wrong.Count > 0) yield return $"Settings shows {wrong.Count:N0} things otherwise than they're saved: {Some(wrong)}.";
     }
 
@@ -154,7 +156,7 @@ internal sealed partial class ScreenChecks
         {
             var row = page.Key.Row;
             var keys = page.Where(t => !t.Face.IsUnavailable).Select(t => Same(row, t.Face.Key)).ToList();
-            var wants = row.Entry.Looks.Select(l => Same(row, l.ModName)).Concat(row.ShownOnline.Select(o => o.ChoiceKey)).Distinct().ToList();
+            var wants = row.Entry.Looks.Select(l => Same(row, l.ModName)).Concat(row.ShownOnline.Select(o => o.ChoiceKey)).Distinct().Except(row.HiddenFaces()).ToList();
             var lost = wants.Where(k => !keys.Contains(k)).Select(Its).ToList();
             var twice = keys.GroupBy(k => k).Where(g => g.Count() > 1).Select(g => Its(g.Key)).ToList();
             if (lost.Count > 0) yield return $"{page.Key.Where} leaves out {lost.Count:N0} faces of {Name(row)}: {Some(lost)}.";
@@ -247,7 +249,7 @@ internal sealed partial class ScreenChecks
     private IEnumerable<string> WrongPictures()
     {
         if (Service is not { } service) yield break;
-        List<string> wrong = [], none = [];
+        List<string> wrong = [], none = [], tags = [];
         foreach (var t in Tiles)
         {
             if (t.LoadedAt is not { } at) continue; // still loading
@@ -265,8 +267,11 @@ internal sealed partial class ScreenChecks
                 var saved = face.MugshotPath ?? (face.OnlineLook is { } o ? service.FindSavedOnline(o.Face, face.Npc) : service.FindSaved(face.ModName, face.Look, face.Npc));
                 if (saved != null && File.Exists(saved) && File.GetLastWriteTimeUtc(saved) < at) none.Add($"{who}: {saved}");
             }
+            if (!face.IsUnavailable && service.TagOf(face.ModName, face.Look, face.Npc, t.From, face.IsOnline) is var tag && tag != face.FaceFinder)
+                tags.Add($"{who}: {face.FaceFinder}, it should be {tag}");
         }
         if (wrong.Count > 0) yield return $"{wrong.Count:N0} mugshots aren't the face they're shown for: {Some(wrong)}.";
+        if (tags.Count > 0) yield return $"{tags.Count:N0} \"FF\" tags are wrong: {Some(tags)}.";
         if (none.Count > 0) yield return $"{none.Count:N0} faces show no mugshot, though one is saved: {Some(none)}.";
     }
 }

@@ -11,14 +11,14 @@ public static class SetupLog
     /// <summary>Every on/off and choice setting (not window sizes or paths), on one line.</summary>
     public static void Settings(AppSettings settings)
     {
-        var parts = typeof(AppSettings).GetProperties()
+        var parts = new object[] { settings, settings.Selected.Pages }.SelectMany(from => from.GetType().GetProperties()
             .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0)
             .Where(p => p.PropertyType == typeof(bool) || Nullable.GetUnderlyingType(p.PropertyType)?.IsEnum == true || p.PropertyType.IsEnum
                         || p.Name.EndsWith("Filter", StringComparison.Ordinal))
-            .Select(p => $"{p.Name} {p.GetValue(settings) ?? "none"}");
+            .Select(p => $"{p.Name} {p.GetValue(from) ?? "none"}"));
         NamLog.Write("Settings: " + string.Join(", ", parts));
-        NamLog.Write($"Picks profile: {settings.PicksProfileInUse?.Name ?? "Default"} (of {settings.PicksProfiles.Count + 1}). Profile you chose for NAM to stay on: "
-            + (settings.FixedProfiles.Count == 0 ? "none" : string.Join("; ", settings.FixedProfiles.Select(f => $"{f.Value} ({f.Key})"))) + ".");
+        NamLog.Write($"NAM profile: {settings.PicksProfileInUse?.Name ?? "Default"} (of {settings.PicksProfiles.Count + 1}). Profile you chose for NAM to stay on: "
+            + ((settings.Modlist is { } modlist ? settings.FixedProfile(modlist.StartsWith(AppSettings.VortexKey, StringComparison.Ordinal) ? AppSettings.VortexKey : modlist) : null) ?? "none") + ".");
     }
 
     /// <summary>

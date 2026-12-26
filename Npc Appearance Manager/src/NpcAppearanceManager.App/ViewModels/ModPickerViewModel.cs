@@ -9,8 +9,10 @@ using NpcAppearanceManager.Core.Text;
 namespace NpcAppearanceManager.App.ViewModels;
 
 /// <summary>A face mod in Pick mods' list, with its three-way toggle.</summary>
-public sealed partial class ModItem : ObservableObject
+public sealed partial class ModItem : ObservableObject, Views.IRemembered
 {
+    string Views.IRemembered.RememberAs => Name;
+
     private readonly ModPickerViewModel _owner;
 
     public string Name { get; }
@@ -23,6 +25,13 @@ public sealed partial class ModItem : ObservableObject
 
     /// <summary>A mod you set to "Use" or "Don't use" whose folder is gone: kept in the list with your setting.</summary>
     public bool IsNotInstalled { get; init; }
+
+    /// <summary>The mod's web page, looked up when it's asked for (the right-click menu opens); null when none is known.</summary>
+    public required Func<string?> FindPage { get; init; }
+    public bool HasModPage => FindPage() != null;
+
+    [RelayCommand] private void OpenModPage() => UrlOpener.Open(FindPage());
+    [RelayCommand] private void LinkMugshotFolder() => _owner.Chooser.LinkMugshotFolder(Name);
 
     [ObservableProperty] private ModToggle _toggle;
 
@@ -92,9 +101,13 @@ public partial class ModPickerViewModel : ObservableObject
     /// <summary>The picks this page was made for: they stay its own while NAM changes to another picks profile.</summary>
     private readonly ProfileSelections _selections;
 
+    /// <summary>Where this page's scrollbars, dividers, sizes and folds are kept (see Views.Remember).</summary>
+    public Views.ViewMemory Memory { get; }
+
     public ModPickerViewModel(MainViewModel main, NpcChooserViewModel chooser)
     {
         _selections = main.Selections;
+        Memory = main.MemoryOf(_selections);
         _main = main;
         _chooser = chooser;
         // Every face mod, on or off in the profile: the NPCs Pick faces lists (an NPC a mod that's off adds included).
@@ -104,15 +117,24 @@ public partial class ModPickerViewModel : ObservableObject
             Mods.Add(new ModItem(this, group.Key, group.Count(), !group.First().Source.Mod.IsEnabled, chooser.ToggleOf(group.Key))
             {
                 IsPluginless = group.All(l => l.IsFacesOnly),
+                FindPage = group.First().Source.Mod.FindPage,
             });
         // A "Use" or "Don't use" mod never drops out of the list: one that isn't installed shows as "Not installed".
         var listed = Mods.Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var name in _selections.UseMods.Concat(_selections.DontUseMods).Where(listed.Add))
             Mods.Add(new ModItem(this, name, 0, false, chooser.ToggleOf(name))
             {
+                // Not installed: its number on Nexus, noted while it was.
+                FindPage = () => main.Setup?.AllMods.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase))?.FindPage()
+                                 ?? Core.Environment.ModFolder.NexusPage(_selections.KnownModIds.TryGetValue(name, out var id) ? id : null),
                 IsNotInstalled = main.Setup?.AllMods.Any(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase)) != true,
             });
-        _pictureSize = Math.Clamp(main.Settings.ModPictureSize, 120, 400);
+        _pictureSize = Math.Clamp(Memory.Number(ViewState.ModMugshots) ?? 230, 120, 400);
+        var pages = _selections.Pages;
+        _searchText = pages.ModSearch;
+        _hideEnabled = pages.HideEnabledMods = pages.HideEnabledMods && !pages.HideDisabledMods; // never both: that hides every mod
+        _hideDisabled = pages.HideDisabledMods;
+        _hidePluginless = pages.HidePluginlessMods;
         ModsView = new ListCollectionView(Mods) { Filter = Shows };
         FillLoadOrder();
         chooser.TogglesChanged += OnTogglesChanged;
@@ -126,21 +148,42 @@ public partial class ModPickerViewModel : ObservableObject
         (!(HideEnabled && !m.IsDisabled) && !(HideDisabled && m.IsDisabled) && !(HidePluginless && m.IsPluginless) &&
          (SearchText.Length == 0 || m.Name.Contains(SearchText, StringComparison.CurrentCultureIgnoreCase))));
 
-    partial void OnSearchTextChanged(string value) => RefreshList();
-    partial void OnHideEnabledChanged(bool value) => RefreshList();
-    partial void OnHideDisabledChanged(bool value) => RefreshList();
-    partial void OnHidePluginlessChanged(bool value) => RefreshList();
+    partial void OnSearchTextChanged(string value)
+    {
+        _selections.Pages.ModSearch = value;
+        RefreshList();
+    }
+
+    partial void OnHideEnabledChanged(bool value)
+    {
+        _selections.Pages.HideEnabledMods = value;
+        if (value && HideDisabled) HideDisabled = false; // opposites: ticking one unticks the other (and redraws)
+        else RefreshList();
+    }
+
+    partial void OnHideDisabledChanged(bool value)
+    {
+        _selections.Pages.HideDisabledMods = value;
+        if (value && HideEnabled) HideEnabled = false;
+        else RefreshList();
+    }
+
+    partial void OnHidePluginlessChanged(bool value)
+    {
+        _selections.Pages.HidePluginlessMods = value;
+        RefreshList();
+    }
 
     private void RefreshList()
     {
         ModsView.Refresh();
+        _main.SaveSettingsSoon();
         _main.CheckScreenSoon();
     }
 
     partial void OnPictureSizeChanged(double value)
     {
-        _main.Settings.ModPictureSize = value;
-        _main.SaveSettingsSoon();
+        Memory.Set(ViewState.ModMugshots, value);
         SizeChanged?.Invoke();
     }
 

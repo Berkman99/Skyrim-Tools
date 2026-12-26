@@ -2,6 +2,46 @@
 
 #include <Psapi.h>
 
+namespace NAM
+{
+    const std::filesystem::path& SavedFolder()
+    {
+        static const auto folder = []() -> std::filesystem::path {
+            // The same place and names as NAM's window (StorageLocation).
+            constexpr auto key = L"Software\\Npc Appearance Manager";
+            constexpr auto value = L"SavedFiles";
+            DWORD          size = 0;
+            if (RegGetValueW(HKEY_CURRENT_USER, key, value, RRF_RT_REG_SZ, nullptr, nullptr, &size) == ERROR_SUCCESS && size > sizeof(wchar_t)) {
+                std::wstring chosen(size / sizeof(wchar_t), L'\0');
+                if (RegGetValueW(HKEY_CURRENT_USER, key, value, RRF_RT_REG_SZ, nullptr, chosen.data(), &size) == ERROR_SUCCESS) {
+                    chosen.resize(wcslen(chosen.c_str()));
+                    if (!chosen.empty()) return chosen;
+                }
+            }
+            std::filesystem::path base;
+            if (const auto* local = _wgetenv(L"LOCALAPPDATA")) {
+                base = std::filesystem::path(local) / L"Npc Appearance Manager";
+            }
+            // NAM 1.6.15 and older kept it in a file there. NAM's window moves it to the registry when it opens, and Skyrim
+            // can be started before that.
+            try {
+                std::ifstream note(base / "location.txt", std::ios::binary);
+                std::string   line;
+                if (note && std::getline(note, line)) {
+                    while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) {
+                        line.pop_back();
+                    }
+                    if (!line.empty()) return std::filesystem::path(std::u8string(line.begin(), line.end()));
+                }
+            } catch (...) {
+                // expected: the file isn't a path. Not in NAM.log, which isn't open yet: this says where it is.
+            }
+            return base;
+        }();
+        return folder;
+    }
+}
+
 namespace NAM::Picks
 {
     namespace

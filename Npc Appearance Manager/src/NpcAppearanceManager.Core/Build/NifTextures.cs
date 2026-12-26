@@ -42,6 +42,39 @@ public static class NifTextures
         return result;
     }
 
+    /// <summary>
+    /// The body shape files (.tri) a mesh names, as paths under Data: read from its list of texts alone, at its start, so
+    /// looking for them costs next to nothing.
+    /// </summary>
+    internal static string[] Morphs(byte[] nif)
+    {
+        try
+        {
+            using var r = new BinaryReader(new MemoryStream(nif), System.Text.Encoding.Latin1);
+            string Text() => System.Text.Encoding.UTF8.GetString(r.ReadBytes(r.ReadInt32())).TrimEnd('\0');
+            r.BaseStream.Position = Array.IndexOf(nif, (byte)'\n') + 1;
+            if (r.ReadUInt32() != 0x14020007) return []; // not a mesh of Skyrim's
+            r.ReadBytes(5);
+            var blocks = r.ReadInt32();
+            if (r.ReadUInt32() is not (83 or 100)) return [];
+            for (var i = 0; i < 3; i++) r.ReadBytes(r.ReadByte()); // author and export notes
+            for (var types = r.ReadUInt16(); types > 0; types--) r.ReadBytes(r.ReadInt32());
+            r.BaseStream.Position += blocks * 6L;
+            var texts = r.ReadInt32();
+            r.ReadInt32();
+            return Enumerable.Range(0, texts).Select(_ => Text()).Where(t => t.EndsWith(".tri", StringComparison.OrdinalIgnoreCase))
+                .Select(MorphPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        catch (Exception failure) when (failure is IOException or ArgumentException) { Core.Logging.NamLog.Failed(failure); return []; }
+    }
+
+    /// <summary>A body shape file as a mesh names it (from the meshes folder) -> its path under Data.</summary>
+    internal static string MorphPath(string named)
+    {
+        var path = NormalizeDataPath(named);
+        return path.StartsWith(@"meshes\", StringComparison.OrdinalIgnoreCase) ? path : @"meshes\" + path;
+    }
+
     /// <summary>Same as <see cref="Read(string)"/> for a .nif inside an archive.</summary>
     public static HashSet<string> ReadFromArchive(string archivePath, string relativePath)
     {

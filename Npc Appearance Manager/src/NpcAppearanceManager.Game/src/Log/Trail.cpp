@@ -32,6 +32,7 @@ namespace NAM::Trail
 
         Header* g_header = nullptr;
         Step*   g_steps = nullptr;
+        std::atomic_bool g_stopped = false;
 
         // The run ended normally (the game closed): the next start has nothing to report.
         struct OnExit
@@ -71,7 +72,7 @@ namespace NAM::Trail
             }
             std::ranges::sort(written, {}, &Step::number);
             const auto from = written.size() > kShown ? written.size() - kShown : 0;
-            SKSE::log::warn("The last Skyrim run didn't end normally. NAM's last {} steps in it (the crash came during or right after the last one):",
+            SKSE::log::warn("The last Skyrim run didn't end normally. It was closed by force, or it crashed in a way Windows tells no program about. NAM's last {} steps in it:",
                 written.size() - from);
             for (auto i = from; i < written.size(); ++i) {
                 const auto& text = written[i]->text;
@@ -107,9 +108,44 @@ namespace NAM::Trail
         g_header = header;
     }
 
+    void Stop() { g_stopped = true; }
+
+    void Reported()
+    {
+        if (g_header) {
+            g_header->finished = 1;
+        }
+    }
+
+    std::vector<std::string> LastFiles(std::uint32_t a_thread, std::size_t a_most)
+    {
+        std::vector<std::string> files;
+        if (!g_header) {
+            return files;
+        }
+        const auto thread = std::format("[thread {}]", a_thread);
+        const auto last = g_header->next.load();
+        for (std::uint64_t number = last; number > 0 && last - number < kSteps && files.size() < a_most; --number) {
+            const auto& step = g_steps[(number - 1) % kSteps];
+            if (step.number != number) continue;
+            std::string text(step.text, strnlen(step.text, sizeof(step.text)));
+            if (text.find(thread) == std::string::npos) continue;
+            std::ranges::transform(text, text.begin(), [](unsigned char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(c)); });
+            if (!text.ends_with(".nif") && !text.ends_with(".dds") && !text.ends_with(".tri")) continue;
+            auto at = std::string::npos;
+            for (const auto root : { "meshes\\"sv, "textures\\"sv }) {
+                if (const auto found = text.find(root); found != std::string::npos && found > 0 && (text[found - 1] == '\\' || text[found - 1] == ' ')) at = std::min(at, found);
+            }
+            if (at == std::string::npos) continue;
+            text = text.substr(at);
+            if (std::ranges::find(files, text) == files.end()) files.push_back(std::move(text));
+        }
+        return files;
+    }
+
     void Note(std::string_view a_what, std::string_view a_detail)
     {
-        if (!g_header) {
+        if (!g_header || g_stopped) {
             return;
         }
         const auto number = ++g_header->next;
@@ -125,7 +161,7 @@ namespace NAM::Trail
 
     void Note(std::string_view a_what, const wchar_t* a_detail)
     {
-        if (!g_header) {
+        if (!g_header || g_stopped) {
             return;
         }
         char narrow[sizeof(Step::text)];

@@ -49,6 +49,12 @@ internal sealed class RecordView
         _lastSwapped = _swapped.Max(Place);
     }
 
+    /// <summary>
+    /// A face part no plugin read here has, from any other installed mod's file of its plugin (two mods can have different
+    /// files of the same name, and only one of them is read).
+    /// </summary>
+    public Func<FormKey, Type, IMajorRecordGetter?>? Elsewhere { get; init; }
+
     private int Place(ModKey plugin) => _place.TryGetValue(plugin, out var at) ? at : -1;
 
     /// <summary>The mod whose file of a plugin this view reads (null: the game's own, or not known).</summary>
@@ -63,6 +69,49 @@ internal sealed class RecordView
             .OrderByDescending(c => Place(c.ModKey)).ToList();
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<FormKey, IMajorRecordGetter?> _game = [];
+
+    /// <summary>A record as the game itself has it, whatever a mod made of it; one only mods have, as they have it.</summary>
+    public T? OfGame<T>(FormKey key) where T : class, IMajorRecordGetter =>
+        _game.GetOrAdd(key, _ => All.ResolveAllSimpleContexts<T>(key).FirstOrDefault(c => PluginNames.IsBaseMaster(c.ModKey.FileName))?.Record
+            ?? (TryResolve<T>(key, out var record) ? record : null)) as T;
+
+    // Every head part by name, the plugin list's (read once for all mods) and this mod's own files'.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<string, List<FormKey>>> NamedIn = new();
+    private static Dictionary<string, List<FormKey>> Named(ILinkCache<ISkyrimMod, ISkyrimModGetter> plugins) => NamedIn.GetValue(plugins, _ =>
+    {
+        var named = new Dictionary<string, List<FormKey>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var plugin in plugins.ListedOrder.OfType<ISkyrimModGetter>())
+            foreach (var part in plugin.HeadParts)
+            {
+                if (part.EditorID is not { Length: > 0 } name) continue;
+                if (!named.TryGetValue(name, out var keys)) named[name] = keys = [];
+                if (!keys.Contains(part.FormKey)) keys.Add(part.FormKey);
+            }
+        return named;
+    });
+
+    /// <summary>The head part of a name: this mod's own, else one from the preferred plugins, else the first in the load order.</summary>
+    public IHeadPartGetter? PartNamed(string name, IReadOnlySet<ModKey>? preferred = null)
+    {
+        List<FormKey> own = _own != null && Named(_own).TryGetValue(name, out var o) ? o : [], all = Named(All).TryGetValue(name, out var a) ? a : [];
+        foreach (var key in own.Concat(preferred == null ? all : all.OrderByDescending(k => preferred.Contains(k.ModKey))))
+            if (TryResolve<IHeadPartGetter>(key, out var part) && string.Equals(part.EditorID, name, StringComparison.OrdinalIgnoreCase)) return part;
+        return null;
+    }
+
+    /// <summary>The head parts a face file names, or null when it names one nobody has (its names say nothing then).</summary>
+    public List<IHeadPartGetter>? PartsOf(IReadOnlySet<string> shapes)
+    {
+        var parts = new List<IHeadPartGetter>();
+        foreach (var shape in shapes)
+        {
+            if (PartNamed(shape) is not { } part) return null;
+            parts.Add(part);
+        }
+        return parts;
+    }
+
     private IEnumerable<IModContext<IMajorRecordGetter>> Versions(FormKey key, Type type) =>
         All.ResolveAllSimpleContexts(key, type).Where(c => !_swapped.Contains(c.ModKey)).Concat(_own!.ResolveAllSimpleContexts(key, type))
             .OrderByDescending(c => Place(c.ModKey));
@@ -71,6 +120,20 @@ internal sealed class RecordView
     private bool Stands(ModKey winner) => !_swapped.Contains(winner) && Place(winner) > _lastSwapped;
 
     public bool TryResolve<T>(FormKey key, out T record) where T : class, IMajorRecordGetter
+    {
+        if (Read(key, out record)) return true;
+        record = (Elsewhere?.Invoke(key, typeof(T)) as T)!;
+        return record != null;
+    }
+
+    public bool TryResolve(FormKey key, Type type, out IMajorRecordGetter record)
+    {
+        if (Read(key, type, out record)) return true;
+        record = Elsewhere?.Invoke(key, type)!;
+        return record != null;
+    }
+
+    private bool Read<T>(FormKey key, out T record) where T : class, IMajorRecordGetter
     {
         if (_own == null) return All.TryResolve(key, out record!);
         if (All.TryResolveSimpleContext<T>(key, out var winner) && Stands(winner.ModKey))
@@ -82,7 +145,7 @@ internal sealed class RecordView
         return record != null;
     }
 
-    public bool TryResolve(FormKey key, Type type, out IMajorRecordGetter record)
+    private bool Read(FormKey key, Type type, out IMajorRecordGetter record)
     {
         if (_own == null) return All.TryResolve(key, type, out record!);
         if (All.TryResolveSimpleContext(key, type, out var winner) && Stands(winner.ModKey))

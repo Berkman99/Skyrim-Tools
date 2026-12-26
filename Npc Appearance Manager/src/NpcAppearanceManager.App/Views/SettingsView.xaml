@@ -1,7 +1,8 @@
 <UserControl x:Class="NpcAppearanceManager.App.Views.SettingsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:t="clr-namespace:NpcAppearanceManager.App.Views"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:NpcAppearanceManager.App.Views">
+             xmlns:local="clr-namespace:NpcAppearanceManager.App.Views"
+             t:Remember.Page="Settings page" t:Remember.In="{Binding SharedMemory}">
     <UserControl.Resources>
         <DataTemplate x:Key="Choice"><t:Words Text="{Binding Label}" /></DataTemplate>
         <Style x:Key="Section" TargetType="TextBlock" BasedOn="{StaticResource Title}">
@@ -9,214 +10,256 @@
             <Setter Property="Margin" Value="0,18,0,8" />
         </Style>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <ScrollViewer x:Name="WholePage" VerticalScrollBarVisibility="Auto">
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" MaxWidth="1480" />
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <StackPanel Grid.ColumnSpan="2">
-                <t:Words Text="{t:T 'Settings / Settings'}" Style="{StaticResource Title}" />
+            <StackPanel>
+                <DockPanel>
+                    <CheckBox DockPanel.Dock="Right" Content="{t:T 'Settings / Hide page descriptions'}" IsChecked="{Binding HidePageDescriptions}" VerticalAlignment="Center" />
+                    <t:Words Text="{t:T 'Settings / Settings'}" Style="{StaticResource Title}" />
+                </DockPanel>
                 <t:Words Text="{Binding Status}" Style="{StaticResource Muted}" />
             </StackPanel>
-        <StackPanel Grid.Row="1" Width="820" HorizontalAlignment="Left">
 
-            <t:Words Text="{t:T 'Settings · Setup / Setup'}" Style="{StaticResource Section}"
-                       ToolTip="{t:T 'Settings · Setup / Changes here load everything again by… (tooltip)'}" />
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="150" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <t:Words Text="{t:T 'Settings · Setup / Mod manager'}" VerticalAlignment="Center" />
-                <ComboBox Grid.Column="1" ItemsSource="{Binding ManagerOptions}" SelectedItem="{Binding Manager}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" ItemTemplate="{StaticResource Choice}"
-                          MaxWidth="300" HorizontalAlignment="Left" MinWidth="200" />
-
-                <!-- Mod Organizer 2 -->
-                <t:Words Grid.Row="1" Text="{t:T 'Settings · Setup / MO2 instance'}" VerticalAlignment="Center" Margin="0,8,0,0"
-                           Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
-                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Mo2IniPath, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Tag="{t:T 'Settings · Setup / ModOrganizer.ini (hint)'}" Margin="0,8,0,0"
-                         Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
-                <Button Grid.Row="1" Grid.Column="2" Content="{t:T 'Settings · Setup / Browse...'}" Command="{Binding BrowseMo2Command}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Margin="4,8,0,0"
-                        Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
-                <t:Words Grid.Row="2" Grid.Column="1" Text="{Binding Mo2Problem}" Foreground="{StaticResource WarningBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
-                           Visibility="{Binding Mo2Problem, Converter={StaticResource NullToCollapsed}}" />
-
-                <t:Words Grid.Row="3" Text="{t:T 'Settings · Setup / MO2 profile'}" VerticalAlignment="Center" Margin="0,8,0,0"
-                           Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
-                <t:Words Grid.Row="3" Text="{t:T 'Settings · Setup / Vortex profile'}" VerticalAlignment="Center" Margin="0,8,0,0"
-                           Visibility="{Binding IsVortexSelected, Converter={StaticResource BoolToVisibility}}" />
-                <ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{Binding Profiles}" SelectedItem="{Binding Profile}" ItemTemplate="{StaticResource Choice}" IsEnabled="{Binding HasSetup}"
-                          Margin="0,8,0,0" MaxWidth="300" HorizontalAlignment="Left" MinWidth="200"
-                          ToolTip="{t:T 'Settings · Setup / Automatic follows the profile… (tooltip)'}"
-                          Visibility="{Binding HasProfiles, Converter={StaticResource BoolToVisibility}}" />
-
-                <!-- Your sets of picks: one for every modlist, or some of their own -->
-                <t:Words Grid.Row="4" Text="{t:T 'Settings · Setup / Picks profile'}" VerticalAlignment="Center" Margin="0,8,0,0" />
-                <StackPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,8,0,0" IsEnabled="{Binding HasSetup}">
-                    <ComboBox ItemsSource="{Binding PicksProfileOptions}" SelectedItem="{Binding PicksProfile}" ItemTemplate="{StaticResource Choice}" MaxWidth="300" MinWidth="200" />
-                    <Button Content="{t:T 'Settings · Setup / New picks profile...'}" Command="{Binding NewPicksProfileCommand}" Margin="4,0,0,0" />
-                    <Button Content="{t:T 'Settings · Setup / Rename picks profile...'}" Command="{Binding RenamePicksProfileCommand}" IsEnabled="{Binding CanEditPicksProfile}" Margin="4,0,0,0" />
-                    <Button Content="{t:T 'Settings · Setup / Delete picks profile'}" Command="{Binding DeletePicksProfileCommand}" IsEnabled="{Binding CanEditPicksProfile}" Margin="4,0,0,0" />
-                </StackPanel>
-                <t:Words Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
-                           Text="{t:T 'Settings · Setup / About picks profiles, MO2'}" Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
-                <t:Words Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
-                           Text="{t:T 'Settings · Setup / About picks profiles, Vortex'}" Visibility="{Binding IsVortexSelected, Converter={StaticResource BoolToVisibility}}" />
-                <t:Words Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
-                           Text="{t:T 'Settings · Setup / About picks profiles'}" Visibility="{Binding HasProfiles, Converter={StaticResource InverseBoolToVisibility}}" />
-
-                <!-- Every setup: for when NAM can't find Skyrim by itself -->
-                <t:Words Grid.Row="6" Text="{t:T 'Settings · Setup / Skyrim game folder'}" VerticalAlignment="Center" Margin="0,8,0,0" />
-                <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding GameFolder, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Margin="0,8,0,0" Tag="{t:T 'Settings · Setup / The folder with SkyrimSE.exe (empty: NAM… (hint)'}"
-                         ToolTip="{t:T 'Settings · Setup / Only needed when NAM can t… (tooltip)'}" />
-                <Button Grid.Row="6" Grid.Column="2" Content="{t:T 'Settings · Setup / Browse... 2'}" Command="{Binding BrowseGameCommand}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Margin="4,8,0,0" />
-                <t:Words Grid.Row="7" Grid.Column="1" Text="{Binding Main.VortexWarning}" Foreground="{StaticResource WarningBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
-                           Visibility="{Binding Main.VortexWarning, Converter={StaticResource NullToCollapsed}}" />
-            </Grid>
-            <t:Words Text="{t:T 'Settings · Location of saved files / Location of saved files'}" Style="{StaticResource Section}" />
-            <t:Words Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8"
-                       Text="{t:T 'Settings · Location of saved files / Your settings, picks, mugshot cache and…'}" />
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBox Text="{Binding SavedFilesLocation, Mode=OneWay}" IsReadOnly="True" />
-                <Button Grid.Column="1" Content="{t:T 'Settings · Location of saved files / Open'}" Command="{Binding OpenSavedFilesCommand}" Margin="4,0,0,0" />
-                <Button Grid.Column="2" Content="{t:T 'Settings · Location of saved files / Change...'}" Command="{Binding ChangeSavedFilesCommand}" Margin="4,0,0,0" />
-            </Grid>
-
-            <t:Words Text="{t:T 'Settings · Mugshots / Mugshots'}" Style="{StaticResource Section}" />
-            <t:Words Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8"
-                       Text="{t:T 'Settings · Mugshots / Mugshots are loaded in this order:…'}" />
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="150" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-
-                <!-- 1: your mugshots -->
-                <t:Words Text="{t:T 'Settings · Mugshots / 1 Your mugshots'}" VerticalAlignment="Top" Margin="0,4,0,0" />
-                <StackPanel Grid.Column="1">
-                    <TextBox Text="{Binding MugshotsFolder, Mode=OneWay}" IsReadOnly="True"
-                             ToolTip="{t:T 'Settings · Mugshots / Layout: Mod name Plugin.esp FormID.png (tooltip)'}" />
-                    <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
-                               Text="{t:T 'Settings · Mugshots / Put mugshots you already have in…'}" />
-                    <t:Words Foreground="{StaticResource WarningBrush}" FontSize="11" Margin="0,3,0,0" Text="{Binding MugshotsFolderNote}"
-                               Visibility="{Binding MugshotsFolderNote, Converter={StaticResource NullToCollapsed}}" />
-                    <Button Content="{t:T 'Settings · Mugshots / Use default folder'}" Command="{Binding UseDefaultMugshotsCommand}" HorizontalAlignment="Left" Margin="0,6,0,0"
-                            Visibility="{Binding UsesOwnMugshotsFolder, Converter={StaticResource BoolToVisibility}}" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
-                    <Button Content="{t:T 'Settings · Mugshots / Open 2'}" Command="{Binding OpenMugshotsCommand}" Margin="4,0,0,0" />
-                    <Button Content="{t:T 'Settings · Mugshots / Change... 2'}" Command="{Binding ChangeMugshotsCommand}" Margin="4,0,0,0" />
-                </StackPanel>
-
-                <!-- 2: FaceFinder -->
-                <t:Words Grid.Row="1" Text="{t:T 'Settings · Mugshots / 2 FaceFinder'}" VerticalAlignment="Top" Margin="0,16,0,0" />
-                <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,14,0,0">
-                    <StackPanel Orientation="Horizontal">
-                        <CheckBox Content="{t:T 'Settings · Mugshots / Use FaceFinder'}" IsChecked="{Binding UseFaceFinder}" VerticalAlignment="Center"
-                                  ToolTip="{t:T 'Settings · Mugshots / Mugshots from npcfacefinder.com, and faces from… (tooltip)'}" />
-                        <Button Content="{t:T 'Settings · Mugshots / Update FaceFinder'}" Command="{Binding UpdateFaceFinderCommand}" Margin="12,0,0,0"
-                                ToolTip="{t:T 'Settings · Mugshots / Downloads FaceFinder s list of faces… (tooltip)'}" />
+            <!-- The NAM profile, and in its box everything it remembers -->
+            <Border Grid.Row="2" Margin="0,12,0,0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6">
+                <StackPanel>
+                    <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" CornerRadius="5,5,0,0" Padding="16,12">
+                        <StackPanel Orientation="Horizontal" IsEnabled="{Binding HasSetup}">
+                            <t:Words Text="{t:T 'Settings · Setup / Picks profile'}" Style="{StaticResource Title}" FontSize="15" Width="130" Margin="0" VerticalAlignment="Center" />
+                            <ComboBox ItemsSource="{Binding PicksProfileOptions}" SelectedItem="{Binding PicksProfile}" ItemTemplate="{StaticResource Choice}" MaxWidth="300" MinWidth="240" Background="{StaticResource WindowBrush}">
+                                <ComboBox.ToolTip>
+                                    <StackPanel MaxWidth="420">
+                                        <t:Words Text="{t:T 'Settings · Setup / About picks profiles, MO2'}" Style="{StaticResource Muted}" Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
+                                        <t:Words Text="{t:T 'Settings · Setup / About picks profiles, Vortex'}" Style="{StaticResource Muted}" Visibility="{Binding IsVortexSelected, Converter={StaticResource BoolToVisibility}}" />
+                                        <t:Words Text="{t:T 'Settings · Setup / About picks profiles'}" Style="{StaticResource Muted}" Visibility="{Binding HasProfiles, Converter={StaticResource InverseBoolToVisibility}}" />
+                                    </StackPanel>
+                                </ComboBox.ToolTip>
+                            </ComboBox>
+                            <Button Content="{t:T 'Settings · Setup / New picks profile...'}" Command="{Binding NewPicksProfileCommand}" Margin="8,0,0,0" />
+                            <Button Content="{t:T 'Settings · Setup / Rename picks profile...'}" Command="{Binding RenamePicksProfileCommand}" IsEnabled="{Binding CanEditPicksProfile}" />
+                            <Button Content="{t:T 'Settings · Setup / Delete picks profile'}" Command="{Binding DeletePicksProfileCommand}" IsEnabled="{Binding CanEditPicksProfile}" />
+                        </StackPanel>
+                    </Border>
+                    <StackPanel Orientation="Horizontal" Margin="16,16,16,0" Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}">
+                        <t:Words Text="{t:T 'Settings · Setup / MO2 profile'}" Width="130" VerticalAlignment="Center" />
+                        <ComboBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding Profile}" ItemTemplate="{StaticResource Choice}" IsEnabled="{Binding HasSetup}" MaxWidth="300" MinWidth="240"
+                                  ToolTip="{t:T 'Settings · Setup / Automatic follows the profile… (tooltip)'}" />
                     </StackPanel>
-                    <t:Words Text="{Binding Main.FaceFinderStatus}" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                        <CheckBox Content="{t:T 'Settings · Mugshots / Download all FaceFinder mugshots (recommended)'}" IsChecked="{Binding DownloadAllFaceFinder}" VerticalAlignment="Center"
-                                  IsEnabled="{Binding UseFaceFinder}"
-                                  ToolTip="{t:T 'Settings · Mugshots / About 40,000 mugshots, around 3.4 GB,… (tooltip)'}" />
-                        <Button Content="{t:T 'Settings · Mugshots / Remove downloaded mugshots'}" Command="{Binding RemoveFaceFinderPicturesCommand}" Margin="12,0,0,0"
-                                ToolTip="{t:T 'Settings · Mugshots / Deletes the FaceFinder mugshots saved on… (tooltip)'}" />
-                    </StackPanel>
-                    <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
-                               Text="{t:T 'Settings · Mugshots / Off: a mugshot is downloaded and…'}" />
-                    <t:Words Text="{Binding Main.FaceFinderPicturesStatus}" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
-                               Visibility="{Binding Main.FaceFinderPicturesStatus, Converter={StaticResource NullToCollapsed}}" />
-                    <CheckBox Content="{t:T 'Settings · Mugshots / Hide mods not installed'}" IsChecked="{Binding HideNotInstalled}" Margin="0,8,0,0" HorizontalAlignment="Left"
-                              IsEnabled="{Binding UseFaceFinder}"
-                              ToolTip="{t:T 'Settings · Mugshots / Hides FaceFinder faces from mods you… (tooltip)'}" />
-                </StackPanel>
+                    <Grid Margin="16,0,16,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="40" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <t:Words Text="{t:T 'Settings · Mugshots / Mugshots'}" Style="{StaticResource Section}" />
+                            <t:Words Style="{StaticResource Muted}" FontSize="11"
+                                       Text="{t:T 'Settings · Mugshots / Mugshots are loaded in this order:…'}" />
+                            <CheckBox Content="{t:T 'Settings · Mugshots / Hide mods not installed'}" IsChecked="{Binding HideNotInstalled}" Margin="0,10,0,0" HorizontalAlignment="Left"
+                                      ToolTip="{t:T 'Settings · Mugshots / Hides faces and mugshots from mods you… (tooltip)'}" />
 
-                <!-- 3: rendered -->
-                <t:Words Grid.Row="2" Text="{t:T 'Settings · Mugshots / 3 Render missing'}" VerticalAlignment="Top" Margin="0,18,0,0" />
-                <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,14,0,0">
-                    <StackPanel Orientation="Horizontal">
-                        <ComboBox ItemsSource="{Binding GeneratorOptions}" SelectedItem="{Binding Generator}"
-                                  ItemTemplate="{StaticResource Choice}" MaxWidth="300" HorizontalAlignment="Left" MinWidth="240"
-                                  ToolTip="{t:T 'Settings · Mugshots / Internal renderer needs a graphics card (tooltip)'}" />
-                        <Button Content="{t:T 'Settings · Mugshots / Regenerate renders'}" Command="{Binding RegeneratePicturesCommand}" Margin="8,0,0,0"
-                                ToolTip="{t:T 'Settings · Mugshots / Deletes the mugshots the selected renderer… (tooltip)'}" />
-                    </StackPanel>
-                    <t:Words Text="{Binding RendererProblem}" Foreground="{StaticResource WarningBrush}" Margin="0,8,0,0" TextWrapping="Wrap" />
-                    <CheckBox Content="{t:T 'Settings · Mugshots / Render all NPCs'}" IsChecked="{Binding RenderAllNpcs}" Margin="0,8,0,0" HorizontalAlignment="Left"
-                              IsEnabled="{Binding RendererOn}"
-                              ToolTip="{t:T 'Settings · Mugshots / Off: only the NPC you open… (tooltip)'}" />
-                    <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
-                               Text="{t:T 'Settings · Mugshots / Render missing mugshots not covered by…'}" />
-                </StackPanel>
-            </Grid>
+                            <!-- FaceFinder -->
+                            <DockPanel Margin="0,14,0,0">
+                                <t:Words Text="{t:T 'Settings · Mugshots / 2 FaceFinder'}" VerticalAlignment="Center" />
+                                <WrapPanel HorizontalAlignment="Right">
+                                    <Button Content="{t:T 'Settings · Mugshots / Update FaceFinder'}" Command="{Binding UpdateFaceFinderCommand}" Margin="4,0,0,4"
+                                            ToolTip="{t:T 'Settings · Mugshots / Downloads FaceFinder s list of faces… (tooltip)'}" />
+                                    <Button Content="{t:T 'Settings · Mugshots / Remove downloaded mugshots'}" Command="{Binding RemoveFaceFinderPicturesCommand}" Margin="4,0,0,4"
+                                            ToolTip="{t:T 'Settings · Mugshots / Deletes the FaceFinder mugshots saved on… (tooltip)'}" />
+                                </WrapPanel>
+                            </DockPanel>
+                            <CheckBox Content="{t:T 'Settings · Mugshots / Use FaceFinder'}" IsChecked="{Binding UseFaceFinder}" Margin="0,4,0,0" HorizontalAlignment="Left"
+                                      ToolTip="{t:T 'Settings · Mugshots / Mugshots from npcfacefinder.com, and faces from… (tooltip)'}" />
+                            <t:Words Text="{Binding Main.FaceFinderStatus}" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" />
+                            <CheckBox Content="{t:T 'Settings · Mugshots / Download all FaceFinder mugshots (recommended)'}" IsChecked="{Binding DownloadAllFaceFinder}" Margin="0,8,0,0" HorizontalAlignment="Left"
+                                      IsEnabled="{Binding UseFaceFinder}"
+                                      ToolTip="{t:T 'Settings · Mugshots / About 40,000 mugshots, around 3.4 GB,… (tooltip)'}" />
+                            <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0"
+                                       Text="{t:T 'Settings · Mugshots / Off: a mugshot is downloaded and…'}" />
+                            <t:Words Text="{Binding Main.FaceFinderPicturesStatus}" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0"
+                                       Visibility="{Binding Main.FaceFinderPicturesStatus, Converter={StaticResource NullToCollapsed}}" />
 
-        </StackPanel>
-        <StackPanel Grid.Row="1" Grid.Column="1" Margin="48,0,0,0" MaxWidth="640" HorizontalAlignment="Left">
-            <t:Words Text="{t:T 'Settings · Faces / Faces'}" Style="{StaticResource Section}" />
-            <CheckBox Content="{t:T 'Settings · Faces / Exclude height'}" IsChecked="{Binding ExcludeHeight}" HorizontalAlignment="Left" />
-            <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
-                       Text="{t:T 'Settings · Faces / NPCs you picked a face for…'}" />
-            <t:Words Text="{t:T 'Settings · Faces / Use own skin'}" Margin="0,16,0,0" />
-            <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,8" TextWrapping="Wrap"
-                       Text="{t:T 'Settings · Faces / Ticked face mods: their NPCs get…'}" />
-            <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4" Background="{StaticResource PanelBrush}"
-                    HorizontalAlignment="Left" MinWidth="420" MaxWidth="640"
-                    Visibility="{Binding HasOwnSkinMods, Converter={StaticResource BoolToVisibility}}">
-                <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding OwnSkinMods}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,6">
-                                <DockPanel>
-                                    <t:Words DockPanel.Dock="Right" Text="{Binding NpcsText}" Style="{StaticResource Muted}" Margin="12,0,0,0" VerticalAlignment="Center" />
-                                    <CheckBox IsChecked="{Binding IsTicked}" VerticalAlignment="Center">
-                                        <t:Words Text="{Binding Mod}" TextTrimming="CharacterEllipsis" />
-                                    </CheckBox>
-                                </DockPanel>
+                            <!-- Rendered -->
+                            <DockPanel Margin="0,20,0,0">
+                                <Button DockPanel.Dock="Right" Content="{t:T 'Settings · Mugshots / Regenerate renders'}" Command="{Binding RegeneratePicturesCommand}"
+                                        ToolTip="{t:T 'Settings · Mugshots / Deletes the mugshots the selected renderer… (tooltip)'}" />
+                                <t:Words Text="{t:T 'Settings · Mugshots / 3 Render missing'}" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <ComboBox ItemsSource="{Binding GeneratorOptions}" SelectedItem="{Binding Generator}" ItemTemplate="{StaticResource Choice}" MaxWidth="300" MinWidth="240" HorizontalAlignment="Left" Margin="0,8,0,0"
+                                      ToolTip="{t:T 'Settings · Mugshots / Internal renderer needs a graphics card (tooltip)'}" />
+                            <t:Words Text="{Binding RendererProblem}" Foreground="{StaticResource WarningBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                       Visibility="{Binding RendererProblem, Converter={StaticResource NullToCollapsed}}" />
+                            <CheckBox Content="{t:T 'Settings · Mugshots / Render all NPCs'}" IsChecked="{Binding RenderAllNpcs}" Margin="0,8,0,0" HorizontalAlignment="Left"
+                                      IsEnabled="{Binding RendererOn}"
+                                      ToolTip="{t:T 'Settings · Mugshots / Off: only the NPC you open… (tooltip)'}" />
+                            <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0"
+                                       Text="{t:T 'Settings · Mugshots / Render missing mugshots not covered by…'}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <t:Words Text="{t:T 'Settings · Faces / Faces'}" Style="{StaticResource Section}" />
+                            <CheckBox Content="{t:T 'Settings · Faces / Exclude height'}" IsChecked="{Binding ExcludeHeight}" HorizontalAlignment="Left" />
+                            <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
+                                       Text="{t:T 'Settings · Faces / NPCs you picked a face for…'}" />
+                        <t:Words Text="{t:T 'Settings · Faces / Use own skin'}" Margin="0,16,0,0" />
+                        <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,8" TextWrapping="Wrap"
+                                   Text="{t:T 'Settings · Faces / Ticked face mods: their NPCs get…'}" />
+                        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4" Background="{StaticResource WindowBrush}" t:Remember.Page="Settings" t:Remember.In="{Binding Memory}"
+                                                    Visibility="{Binding HasOwnSkinMods, Converter={StaticResource BoolToVisibility}}">
+                            <ScrollViewer x:Name="OwnSkinList" MaxHeight="240" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding OwnSkinMods}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,6">
+                                            <DockPanel>
+                                                <t:Words DockPanel.Dock="Right" Text="{Binding NpcsText}" Style="{StaticResource Muted}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                                <CheckBox IsChecked="{Binding IsTicked}" VerticalAlignment="Center">
+                                                    <t:Words Text="{Binding Mod}" TextTrimming="CharacterEllipsis" />
+                                                </CheckBox>
+                                            </DockPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            </ScrollViewer>
+                        </Border>
+                        <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,0,0,0" TextWrapping="Wrap"
+                                   Text="{t:T 'Settings · Faces / No face mods to choose yet:…'}"
+                                   Visibility="{Binding HasOwnSkinMods, Converter={StaticResource InverseBoolToVisibility}}" />
+                        <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                                   Text="{t:T 'Settings · Faces / Face mods whose faces already use…'}" />
+                        <StackPanel Visibility="{Binding HasHiddenMods, Converter={StaticResource BoolToVisibility}}">
+                            <t:Words Text="{t:T 'Settings · Faces / Hidden mods'}" Margin="0,16,0,8" />
+                            <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4" Background="{StaticResource WindowBrush}" t:Remember.Page="Settings" t:Remember.In="{Binding Memory}">
+                                <ScrollViewer x:Name="HiddenModList" MaxHeight="240" VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding HiddenMods}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,5">
+                                                    <DockPanel>
+                                                        <Button DockPanel.Dock="Right" Content="{t:T 'Settings · Faces / Unhide'}" Command="{Binding UnhideCommand}" Margin="12,0,0,0" Padding="8,1" MinWidth="0" FontSize="11" />
+                                                        <t:Words Text="{Binding Mod}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                    </DockPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
                             </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                </ScrollViewer>
+                        </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
             </Border>
-            <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,0,0,0" TextWrapping="Wrap"
-                       Text="{t:T 'Settings · Faces / No face mods to choose yet:…'}"
-                       Visibility="{Binding HasOwnSkinMods, Converter={StaticResource InverseBoolToVisibility}}" />
-            <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
-                       Text="{t:T 'Settings · Faces / Face mods whose faces already use…'}" />
-        </StackPanel>
+
+            <!-- The same for every NAM profile. Above the box while NAM has no setup: it's what has to be filled in first -->
+            <Grid Margin="17,0,17,16">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Grid.Row" Value="3" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasSetup}" Value="False">
+                                <Setter Property="Grid.Row" Value="1" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="40" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <t:Words Text="{t:T 'Settings · Setup / Setup'}" Style="{StaticResource Section}"
+                               ToolTip="{t:T 'Settings · Setup / Changes here load everything again by… (tooltip)'}" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="130" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <t:Words Text="{t:T 'Settings · Setup / Mod manager'}" VerticalAlignment="Center" />
+                        <ComboBox Grid.Column="1" Grid.ColumnSpan="2" ItemsSource="{Binding ManagerOptions}" SelectedItem="{Binding Manager}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" ItemTemplate="{StaticResource Choice}"
+                                  MaxWidth="300" HorizontalAlignment="Left" MinWidth="240" />
+
+                        <!-- Mod Organizer 2 -->
+                        <t:Words Grid.Row="1" Text="{t:T 'Settings · Setup / MO2 instance'}" VerticalAlignment="Center" Margin="0,8,0,0" Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
+                        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Mo2IniPath, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Tag="{t:T 'Settings · Setup / ModOrganizer.ini (hint)'}" Margin="0,8,0,0" Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
+                        <Button Grid.Row="1" Grid.Column="2" Content="{t:T 'Settings · Setup / Browse...'}" Command="{Binding BrowseMo2Command}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Margin="4,8,0,0" Visibility="{Binding IsMo2Selected, Converter={StaticResource BoolToVisibility}}" />
+                        <t:Words Grid.Row="2" Grid.Column="1" Text="{Binding Mo2Problem}" Foreground="{StaticResource WarningBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Visibility="{Binding Mo2Problem, Converter={StaticResource NullToCollapsed}}" />
+
+                        <!-- Vortex: its profile decides which NAM profile is used, so it isn't in the box -->
+                        <t:Words Grid.Row="3" Text="{t:T 'Settings · Setup / Vortex profile'}" VerticalAlignment="Center" Margin="0,8,0,0" Visibility="{Binding IsVortexSelected, Converter={StaticResource BoolToVisibility}}" />
+                        <ComboBox Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" ItemsSource="{Binding Profiles}" SelectedItem="{Binding Profile}" ItemTemplate="{StaticResource Choice}" IsEnabled="{Binding HasSetup}"
+                                  Margin="0,8,0,0" MaxWidth="300" HorizontalAlignment="Left" MinWidth="240" ToolTip="{t:T 'Settings · Setup / Automatic follows the profile… (tooltip)'}" Visibility="{Binding IsVortexSelected, Converter={StaticResource BoolToVisibility}}" />
+
+                        <!-- Every setup: for when NAM can't find Skyrim by itself -->
+                        <t:Words Grid.Row="4" Text="{t:T 'Settings · Setup / Skyrim game folder'}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding GameFolder, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Margin="0,8,0,0" Tag="{t:T 'Settings · Setup / The folder with SkyrimSE.exe (empty: NAM… (hint)'}"
+                                 ToolTip="{t:T 'Settings · Setup / Only needed when NAM can t… (tooltip)'}" />
+                        <Button Grid.Row="4" Grid.Column="2" Content="{t:T 'Settings · Setup / Browse... 2'}" Command="{Binding BrowseGameCommand}" IsEnabled="{Binding LaunchedFromMo2, Converter={x:Static local:Negate.Instance}}" Margin="4,8,0,0" />
+                        <t:Words Grid.Row="5" Grid.Column="1" Text="{Binding Main.VortexWarning}" Foreground="{StaticResource WarningBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Visibility="{Binding Main.VortexWarning, Converter={StaticResource NullToCollapsed}}" />
+                    </Grid>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <t:Words Text="{t:T 'Settings · Folders / Folders'}" Style="{StaticResource Section}" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="110" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <t:Words Text="{t:T 'Settings · Location of saved files / Location of saved files'}" VerticalAlignment="Center" />
+                        <TextBox Grid.Column="1" Text="{Binding SavedFilesLocation, Mode=OneWay}" IsReadOnly="True" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal">
+                            <Button Content="{t:T 'Settings · Location of saved files / Open'}" Command="{Binding OpenSavedFilesCommand}" />
+                            <Button Content="{t:T 'Settings · Location of saved files / Change...'}" Command="{Binding ChangeSavedFilesCommand}" />
+                            <Button Content="{t:T 'Settings · Location of saved files / Reset'}" Command="{Binding ResetSavedFilesCommand}" IsEnabled="{Binding UsesOwnSavedFilesLocation}" />
+                        </StackPanel>
+                        <t:Words Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0"
+                                   Text="{t:T 'Settings · Location of saved files / Your settings, picks, mugshot cache and…'}" />
+
+                        <t:Words Grid.Row="2" Text="{t:T 'Settings · Mugshots / 1 Your mugshots'}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding MugshotsFolder, Mode=OneWay}" IsReadOnly="True" Margin="0,8,0,0"
+                                 ToolTip="{t:T 'Settings · Mugshots / Layout: Mod name Plugin.esp FormID.png (tooltip)'}" />
+                        <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button Content="{t:T 'Settings · Mugshots / Open 2'}" Command="{Binding OpenMugshotsCommand}" />
+                            <Button Content="{t:T 'Settings · Mugshots / Change... 2'}" Command="{Binding ChangeMugshotsCommand}" />
+                            <Button Content="{t:T 'Settings · Mugshots / Reset'}" Command="{Binding UseDefaultMugshotsCommand}" IsEnabled="{Binding UsesOwnMugshotsFolder}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2">
+                            <t:Words Style="{StaticResource Muted}" FontSize="11" Margin="0,3,0,0"
+                                       Text="{t:T 'Settings · Mugshots / Put mugshots you already have in…'}" />
+                            <t:Words Foreground="{StaticResource WarningBrush}" FontSize="11" Margin="0,3,0,0" Text="{Binding MugshotsFolderNote}" TextWrapping="Wrap"
+                                       Visibility="{Binding MugshotsFolderNote, Converter={StaticResource NullToCollapsed}}" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Grid>
         </Grid>
     </ScrollViewer>
 </UserControl>

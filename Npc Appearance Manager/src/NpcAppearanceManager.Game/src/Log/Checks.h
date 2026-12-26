@@ -16,6 +16,9 @@ namespace NAM::Checks
         std::string                               skinFrom;
         std::string                               tint;  // the head's face tint, and where the game got it
         std::string                               tintFrom;
+
+        /// The same order each time, whichever the game lists first: the same NPC then gives the same lines.
+        auto Order() const { return std::tie(part, mesh, skin); }
     };
 
     /// A file NAM gives an NPC that the game reads (a texture or an expression file), and where the game got it. An
@@ -45,11 +48,15 @@ namespace NAM::Checks
         std::string              faceMesh;  // the face file NAM gives it (game path)
         std::optional<RE::Color> tone;      // the skin tone painted on its body
         float                    weight = 0;
+        RE::NiPoint3             place;     // where it stood: the ones nearest the player are checked first
     };
 
     /// A skin shape as the game draws it: its points (moved as its mesh places it), their places on its textures and its
     /// triangles. False when the game keeps none of that for it.
     bool Read(RE::BSGeometry* a_shape, Shape& a_out);
+
+    /// Why the game can't use a mesh or texture it has (broken, cut short); empty when it can, or when no mod has it.
+    std::string Problem(const std::string& a_path);
 
     /// Runs the checks that read files away from the main thread (Skyrim doesn't wait for them), then a_done on the main
     /// thread with what they found, as NAM.log says it, and the lines that go in the NPC's "as drawn" list.

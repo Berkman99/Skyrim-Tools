@@ -11,25 +11,35 @@ public partial class FaceCopyView : UserControl
 
     public FaceCopyView()
     {
+        // Before InitializeComponent: the page has its selection when its memory puts back the rest (see Remember.WhenBack).
+        Loaded += (_, _) => Attach();
+        Unloaded += (_, _) => Detach();
+        // Your mods were read again while this page is open: it's filled anew.
+        DataContextChanged += (_, _) => { if (IsLoaded) Dispatcher.BeginInvoke(DispatcherPriority.DataBind, Attach); };
         InitializeComponent();
-        Loaded += (_, _) =>
+    }
+
+    private void Attach()
+    {
+        Detach();
+        if (!IsLoaded || DataContext is not FaceCopyViewModel vm) return;
+        _vm = vm;
+        vm.ScrollToPickedRequested += ShowPicked;
+        vm.ScrollToSourceRequested += ShowSource;
+        // Opened for a face copied from a favorite: both lists go to their NPCs, after they put back their scroll.
+        if (vm.TakeScrollOnShow()) Remember.WhenBack(this, () =>
         {
-            if (DataContext is not FaceCopyViewModel vm) return;
-            _vm = vm;
-            vm.ScrollToPickedRequested += ShowPicked;
-            vm.ScrollToSourceRequested += ShowSource;
-            // Opened for a face copied from a favorite: both lists go to their NPCs, after they put back their scroll.
-            if (vm.TakeScrollOnShow()) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, ShowPicked);
-        };
-        Unloaded += (_, _) =>
-        {
-            if (_vm != null)
-            {
-                _vm.ScrollToPickedRequested -= ShowPicked;
-                _vm.ScrollToSourceRequested -= ShowSource;
-            }
-            _vm = null;
-        };
+            ListScrolling.ShowFirstIfHiddenNow(TargetList, vm.Target);
+            ListScrolling.ShowFirstIfHiddenNow(SourceList, vm.Source);
+        });
+    }
+
+    private void Detach()
+    {
+        if (_vm == null) return;
+        _vm.ScrollToPickedRequested -= ShowPicked;
+        _vm.ScrollToSourceRequested -= ShowSource;
+        _vm = null;
     }
 
     /// <summary>The face that's already NPC 1's (or one copied from a favorite): each list goes to its NPC.</summary>

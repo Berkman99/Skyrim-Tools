@@ -38,7 +38,7 @@ public static class NoArrowKeys
     }
 
     /// <summary>The list in the same column: the first one in the closest parent that has one.</summary>
-    private static ListBox? FindNearestList(DependencyObject start)
+    internal static ListBox? FindNearestList(DependencyObject start)
     {
         for (var parent = VisualTreeHelper.GetParent(start); parent != null; parent = VisualTreeHelper.GetParent(parent))
         {

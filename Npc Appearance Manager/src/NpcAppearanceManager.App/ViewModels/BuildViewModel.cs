@@ -38,6 +38,9 @@ public sealed partial class MissingMod(string name, string? url, IReadOnlyList<s
     private void Open() => UrlOpener.Open(Url, report);
 }
 
+/// <summary>One reason in Summary's "faces not used" line, and the mods and NPCs it's about.</summary>
+public sealed record NotUsedLine(string Text, string Npcs);
+
 /// <summary>One NPC on Summary: its face now → its new face, with names under them.</summary>
 public sealed class SummaryEntry
 {
@@ -65,21 +68,29 @@ public sealed class SummaryEntry
 /// <summary>
 /// Summary's folded line for one Pick mods toggle: a mod and the NPCs it changes. Their mugshots load when it's opened.
 /// </summary>
-public sealed partial class SummaryGroup(string name, IReadOnlyList<NpcRowViewModel> rows, Func<IReadOnlyList<NpcRowViewModel>, IReadOnlyList<SummaryEntry>> cards) : ObservableObject
+public sealed partial class SummaryGroup(string name, IReadOnlyList<NpcRowViewModel> rows, Func<NpcRowViewModel, SummaryEntry> card, Action<string, bool> opened) : ObservableObject
 {
     public string Name { get; } = name;
     public int Count => rows.Count;
     internal IReadOnlyList<NpcRowViewModel> Rows => rows;
     public string Header => $"{Name} · {(Count == 1 ? NamText.Get("Summary / 1 NPC") : NamText.Get("Summary / NPCs", ("count", Count.ToString("N0"))))}";
 
-    /// <summary>The NPCs' cards, made the first time the line is opened.</summary>
-    [ObservableProperty] private IReadOnlyList<SummaryEntry> _entries = [];
+    /// <summary>The NPCs' cards, none until the line is opened. Each is made when it comes on screen (a mod can have thousands), but the list is as long as it will be from the start.</summary>
+    [ObservableProperty] private MadeWhenShown<SummaryEntry> _entries = new(0, _ => throw new InvalidOperationException());
+
+    private void MakeCards()
+    {
+        if (Entries.Count > 0) return;
+        var sorted = rows.OrderBy(r => r.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToList();
+        Entries = new(sorted.Count, i => card(sorted[i]));
+    }
 
     [ObservableProperty] private bool _isOpen;
 
     partial void OnIsOpenChanged(bool value)
     {
-        if (value && Entries.Count == 0) Entries = cards(rows);
+        if (value) MakeCards();
+        opened(Name, value);
     }
 }
 
@@ -108,6 +119,55 @@ public partial class BuildViewModel : ObservableObject
 
     [ObservableProperty] private bool _isUseOpen;
     [ObservableProperty] private bool _isDontUseOpen;
+
+    partial void OnIsUseOpenChanged(bool value)
+    {
+        _selections.Pages.UseListOpen = value;
+        _main.SaveSettingsSoon();
+    }
+
+    partial void OnIsDontUseOpenChanged(bool value)
+    {
+        _selections.Pages.DontUseListOpen = value;
+        _main.SaveSettingsSoon();
+    }
+    partial void OnIsNotUsedOpenChanged(bool value)
+    {
+        _selections.Pages.NotUsedOpen = value;
+        _main.SaveSettingsSoon();
+    }
+
+    /// <summary>The picked faces the last Save left out: one folded line, a line per reason inside.</summary>
+    public ObservableCollection<NotUsedLine> NotUsed { get; } = [];
+    [ObservableProperty] private string _notUsedTitle = "";
+    [ObservableProperty] private bool _isNotUsedOpen;
+
+    /// <summary>What the last Save left out. With changes you haven't saved it may not be true anymore, so then it isn't shown.</summary>
+    private void ShowNotUsed()
+    {
+        NotUsed.Clear();
+        var left = HasUnsaved ? [] : _selections.NotUsed;
+        if (left.Count > 0)
+        {
+            var names = (_main.Chooser?.Rows ?? []).ToDictionary(r => r.Entry.FormKey.ToString(), r => r.DisplayName, StringComparer.OrdinalIgnoreCase);
+            string Names(NotUsedFaces f) => string.Join(", ", f.Npcs.Select(n => names.GetValueOrDefault(n, n)).Order(StringComparer.CurrentCultureIgnoreCase));
+            foreach (var why in left.GroupBy(l => (l.Reason, l.Plugin)).OrderByDescending(g => g.Sum(l => l.Npcs.Count)).ThenBy(g => g.Key.Plugin, StringComparer.CurrentCultureIgnoreCase))
+                NotUsed.Add(new NotUsedLine(
+                    why.Key.Reason switch
+                    {
+                        NotUsedReason.FaceMesh => NamText.Get("Summary / Not used: face mesh"),
+                        NotUsedReason.NoRecord => NamText.Get("Summary / Not used: no record"),
+                        NotUsedReason.Plugin => NamText.Get("Summary / Not used: plugin", ("plugin", why.Key.Plugin)),
+                        NotUsedReason.OriginalRecord => NamText.Get("Summary / Not used: original record"),
+                        _ => NamText.Get("Summary / Not used: dependency", ("plugin", why.Key.Plugin)),
+                    },
+                    string.Join(System.Environment.NewLine, why.OrderBy(l => l.Mod, StringComparer.CurrentCultureIgnoreCase)
+                        .Select(l => l.Reason == NotUsedReason.Dependency ? NamText.Get("Summary / Dependency needed by", ("mod", l.Mod), ("npcs", Names(l))) : $"{l.Mod} · {Names(l)}"))));
+        }
+        var count = left.SelectMany(l => l.Npcs).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        NotUsedTitle = count == 1 ? NamText.Get("Summary / 1 face not used") : NamText.Get("Summary / Faces not used", ("count", count.ToString("N0")));
+    }
+
     public bool HasUseGroups => UseGroups.Count > 0;
     public bool HasDontUseGroups => DontUseGroups.Count > 0;
 
@@ -176,10 +236,17 @@ public partial class BuildViewModel : ObservableObject
     /// <summary>The picks this page was made for: they stay its own while NAM changes to another picks profile.</summary>
     private readonly ProfileSelections _selections;
 
+    /// <summary>Where this page's scrollbars, dividers, sizes and folds are kept (see Views.Remember).</summary>
+    public Views.ViewMemory Memory { get; }
+
     public BuildViewModel(MainViewModel main)
     {
         _main = main;
         _selections = main.Selections;
+        Memory = main.MemoryOf(_selections);
+        _isUseOpen = _selections.Pages.UseListOpen;
+        _isDontUseOpen = _selections.Pages.DontUseListOpen;
+        _isNotUsedOpen = _selections.Pages.NotUsedOpen;
     }
 
     /// <summary>
@@ -288,31 +355,33 @@ public partial class BuildViewModel : ObservableObject
         }
         chooser.LoadTiles(tiles, _pictures.Token);
         var token = _pictures.Token;
-        IReadOnlyList<SummaryEntry> Cards(IReadOnlyList<NpcRowViewModel> rows)
+        SummaryEntry Card(NpcRowViewModel row)
         {
-            var cards = rows.OrderBy(r => r.DisplayName, StringComparer.CurrentCultureIgnoreCase).Select(row =>
+            var after = chooser.FaceTile(row, row.ChosenMod);
+            var (use, useText, uses) = after == null ? (TileUse.None, null, 0) : chooser.UseOf(after, row.Entry.FormKey);
+            var card = new SummaryEntry
             {
-                var after = chooser.FaceTile(row, row.ChosenMod);
-                var (use, useText, uses) = after == null ? (TileUse.None, null, 0) : chooser.UseOf(after, row.Entry.FormKey);
-                return new SummaryEntry
-                {
-                    Before = chooser.FaceTile(row, NpcRowViewModel.DefaultChoice(row.Entry)),
-                    After = after,
-                    BeforeName = row.Entry.DisplayName,
-                    AfterName = row.CustomName,
-                    AfterMod = row.ChoiceText,
-                    InUse = use,
-                    InUseText = useText,
-                    InUseLabel = LookTileViewModel.Label(uses),
-                };
-            }).ToList();
-            chooser.LoadTiles(cards.SelectMany(e => new[] { e.Before, e.After }).OfType<LookTileViewModel>().ToList(), token);
-            return cards;
+                Before = chooser.FaceTile(row, NpcRowViewModel.DefaultChoice(row.Entry)),
+                After = after,
+                BeforeName = row.Entry.DisplayName,
+                AfterName = row.CustomName,
+                AfterMod = row.ChoiceText,
+                InUse = use,
+                InUseText = useText,
+                InUseLabel = LookTileViewModel.Label(uses),
+            };
+            chooser.LoadTiles(new[] { card.Before, card.After }.OfType<LookTileViewModel>().ToList(), token);
+            return card;
         }
+        // The mods you left open are open again (their cards only made while Summary is the page you're on).
+        SummaryGroup Group(string mod, List<NpcRowViewModel> list, string kept) => new(mod, list, Card, (name, open) => Memory.Set(kept, name, open))
+        {
+            IsOpen = _main.CurrentStep == Page.Build && Memory.List(kept).Contains(mod),
+        };
         foreach (var mod in _selections.UseMods)
-            if (byUse.TryGetValue(mod, out var list)) UseGroups.Add(new SummaryGroup(mod, list, Cards));
+            if (byUse.TryGetValue(mod, out var list)) UseGroups.Add(Group(mod, list, ViewState.UseMods));
         foreach (var mod in _selections.DontUseMods)
-            if (byDontUse.TryGetValue(mod, out var list)) DontUseGroups.Add(new SummaryGroup(mod, list, Cards));
+            if (byDontUse.TryGetValue(mod, out var list)) DontUseGroups.Add(Group(mod, list, ViewState.DontUseMods));
         OnPropertyChanged(nameof(HasUseGroups));
         OnPropertyChanged(nameof(HasDontUseGroups));
         OnPropertyChanged(nameof(PickedTitle));
@@ -340,6 +409,7 @@ public partial class BuildViewModel : ObservableObject
 
         HasUnsaved = !string.Equals(PicksText(), _selections.SavedPicks ?? "", StringComparison.OrdinalIgnoreCase);
         if (HasUnsaved) JustSaved = false;
+        ShowNotUsed();
         OnPropertyChanged(nameof(HasAddOnAnswers));
         NotifySave();
     }
@@ -351,15 +421,14 @@ public partial class BuildViewModel : ObservableObject
     private string PicksText()
     {
         var s = _selections;
-        return string.Join("\n", s.Choices.Select(p => $"pick {p.Key}={p.Value}")
+        return ModRenames.SavedText.Sort(s.Choices.Select(p => $"pick {p.Key}={p.Value}")
         .Concat(s.Copies.Select(c => $"copy {c.Key}={c.Value.From} {c.Value.Face}"))
         .Concat(s.Names.Select(n => $"name {n.Key}={n.Value}"))
-        .Concat(s.UseMods.Select((m, i) => $"use {i:D4} {m}"))
-        .Concat(s.DontUseMods.Select(m => "don't use " + m))
-        .Concat(s.AddOns.Select(a => "add-on " + a))
-        .Concat(s.OwnSkinMods.Select(m => "own skin " + m))
-        .Concat(_main.Settings.ExcludeHeight ? ["exclude height"] : [])
-        .Order(StringComparer.Ordinal));
+        .Concat(s.UseMods.Select((m, i) => ModRenames.SavedText.Use(i, m)))
+        .Concat(s.DontUseMods.Select(ModRenames.SavedText.DontUse))
+        .Concat(s.AddOns.Select(ModRenames.SavedText.AddOn))
+        .Concat(s.OwnSkinMods.Select(ModRenames.SavedText.OwnSkin))
+        .Concat(_main.Settings.ExcludeHeight ? ["exclude height"] : []));
     }
 
     /// <summary>The NPCs you set (amber picks, teal faces and copies): Save writes them whatever the game shows now.</summary>
@@ -484,6 +553,11 @@ public partial class BuildViewModel : ObservableObject
             selections.AddOnsLikelyNot = report.LikelyNotAddOns.ToList();
             // Which faces your skin fits, for Settings' "Use own skin" list.
             foreach (var (face, fit) in report.OwnSkinChecked) selections.OwnSkinChecked[face] = fit;
+            // The faces left out, by why and their mod, for Summary's line.
+            selections.NotUsed = report.NotUsed.SelectMany(f => f.Value.Select(p => (Npc: f.Key.ToString(), Part: p)))
+                .GroupBy(x => x.Part)
+                .Select(g => new NotUsedFaces { Reason = g.Key.Reason, Plugin = g.Key.Plugin, Mod = g.Key.Mod, Npcs = g.Select(x => x.Npc).Distinct().ToList() })
+                .ToList();
             _main.OwnSkinList(); // the old "Use own skin" checkbox ticks the listed mods now they're checked
             NamLog.Write($"Save: {report.NpcsChanged} faces picked, {report.FacesCopied} copied, {report.NpcsRenamed} renamed, " +
                          $"{report.FilesServed} files served, {report.FormsMade} forms made.");
@@ -493,13 +567,14 @@ public partial class BuildViewModel : ObservableObject
             // An original you picked that the game shows anyway needs no line in the list.
             var shownAlready = index.Npcs.Where(n => !choices.ContainsKey(n.FormKey) && n.DefaultLook == null).Select(n => n.FormKey);
             MatchChecks.Saved(Path.Combine(PicksProfiles.FolderOf(_main.Settings.PicksProfileInUse?.Id), PicksWriter.ListFile),
-                yours.Except(shownAlready).ToList(), report.Warnings);
+                yours.Except(shownAlready).Except(report.NotUsed.Keys).ToList(), report.Warnings);
 
             _selections.SavedPicks = PicksText();
             OnPropertyChanged(nameof(HasAddOnAnswers));
             _main.SaveSettings();
             HasUnsaved = false;
             JustSaved = true;
+            ShowNotUsed();
         }
         catch (Exception ex)
         {

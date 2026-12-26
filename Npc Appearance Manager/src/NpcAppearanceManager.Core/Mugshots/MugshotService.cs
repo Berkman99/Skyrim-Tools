@@ -24,9 +24,22 @@ public enum NotRendered
     ThisFaceFailed,
 }
 
+/// <summary>The "FF" tag on a face's mugshot, over the tag FaceFinder draws into some of its own.</summary>
+public enum FaceFinderTag
+{
+    /// <summary>No tag: FaceFinder is off or doesn't have the face, or your own mugshot shows.</summary>
+    None,
+    /// <summary>FaceFinder's mugshot shows, and there's nothing to render instead (the mod isn't installed): only a label, not a switch.</summary>
+    Label,
+    /// <summary>FaceFinder's mugshot shows.</summary>
+    On,
+    /// <summary>FaceFinder has one, but you turned its mugshots off for this mod: the renderer's shows.</summary>
+    Off,
+}
+
 /// <summary>
-/// Finds a picture for a look, in this order: your own mugshot folder, FaceFinder (loaded from the web when shown,
-/// never saved), then generated.
+/// Finds a picture for a look, in this order: your own mugshot folder, FaceFinder (unless its "FF" tag is off for the mod),
+/// then generated.
 /// Folder layout (same as NPC Plugin Chooser 2 / EasyNPC): &lt;Root&gt;\&lt;Mod name&gt;\&lt;Plugin.esp&gt;\&lt;FormID&gt;.png
 /// </summary>
 public sealed class MugshotService
@@ -62,6 +75,12 @@ public sealed class MugshotService
 
     /// <summary>FaceFinder's whole list, once it's loaded or downloaded (pictures then need no per-NPC lookups).</summary>
     public FaceFinderCatalog? Catalog { get; set; }
+
+    /// <summary>
+    /// The mods you turned FaceFinder's mugshots off for ("FF" tag), of the NAM profile in use. Replaced as a whole when one
+    /// changes, never added to: mugshots are looked up in the background meanwhile.
+    /// </summary>
+    public IReadOnlySet<string> WithoutFaceFinder { get; set; } = new HashSet<string>();
 
     /// <summary>How many pictures the current renderer has made so far.</summary>
     public int GeneratedCount =>
@@ -254,8 +273,28 @@ public sealed class MugshotService
     public string? GetOnline(FaceFinderFace face, FormKey npc) =>
         FindMugshot(face.ModName, npc) ?? (_settings.UseFaceFinder ? FaceFinderPicture(face) : null);
 
+    /// <summary>
+    /// The "FF" tag for a face. <paramref name="saved"/>: what <see cref="FindSaved"/> found for it, which is
+    /// your own mugshot when it's in neither FaceFinder's nor the renderer's folder (so nothing is looked up twice).
+    /// <paramref name="online"/>: it's FaceFinder's face of a mod you don't have.
+    /// </summary>
+    public FaceFinderTag TagOf(string modName, NpcLook? look, FormKey npc, string? saved, bool online = false)
+    {
+        if (!_settings.UseFaceFinder || modName == OriginalLookName || !online && FaceInFaceFinder(modName, look, npc) == null) return FaceFinderTag.None;
+        static bool IsIn(string file, string folder) => file.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        if (saved != null && !IsIn(saved, FaceFinderPictureFolder) && !IsIn(saved, GeneratedFolder)) return FaceFinderTag.None;
+        return online || look == null ? FaceFinderTag.Label : IsTurnedOff(modName, look) ? FaceFinderTag.Off : FaceFinderTag.On;
+    }
+
+    /// <summary>You turned FaceFinder's mugshots off for the mod. Not for a face with nothing to render: it would have no mugshot at all.</summary>
+    private bool IsTurnedOff(string modName, NpcLook? look) => look != null && WithoutFaceFinder.Contains(modName);
+
+    /// <summary>The FaceFinder face a mod's look shows: none for a mod you turned its mugshots off for.</summary>
+    private FaceFinderFace? FindFaceFinderFace(string modName, NpcLook? look, FormKey npc) =>
+        IsTurnedOff(modName, look) ? null : FaceInFaceFinder(modName, look, npc);
+
     /// <summary>The face FaceFinder's list has for this look: the mod found by its Nexus id first, then by name.</summary>
-    private FaceFinderFace? FindFaceFinderFace(string modName, NpcLook? look, FormKey npc)
+    private FaceFinderFace? FaceInFaceFinder(string modName, NpcLook? look, FormKey npc)
     {
         var catalog = Catalog;
         if (catalog == null) return null;
@@ -378,6 +417,7 @@ public sealed class MugshotService
         }
         if (web != null)
         {
+            if (online == null && IsTurnedOff(modName, look)) return $"it's FaceFinder's, which is turned off for this mod: {picture}";
             var saved = Catalog?.FacesFor(npc).Where(f => Same(PictureFolderOf(f), folder)).ToList();
             if (saved == null) return null; // no list to compare with
             var nexus = look?.Source.Mod.NexusId;

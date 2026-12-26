@@ -18,11 +18,22 @@ namespace NAM::Record
 {
     namespace
     {
+        // An NPC's name in NAM.log, whatever the capitals: one plugin may write "skyrim.esm" where the game has "Skyrim.esm".
+        struct AnyCase
+        {
+            using is_transparent = void;
+            bool operator()(std::string_view a, std::string_view b) const
+            {
+                return std::ranges::lexicographical_compare(a, b, {}, Lower, Lower);
+            }
+            static char Lower(char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+        };
+
         std::mutex                                                     g_lock;
-        std::map<std::string, std::vector<std::string>, std::less<>>  g_kept;  // NPC as NAM.log names it ("0CAB2F:Skyrim.esm") -> its decisions
-        std::set<std::string, std::less<>>                             g_unusual;  // NPCs something out of the ordinary happened to
+        std::map<std::string, std::vector<std::string>, AnyCase>  g_kept;  // NPC as NAM.log names it ("0CAB2F:Skyrim.esm") -> its decisions
+        std::set<std::string, AnyCase>                             g_unusual;  // NPCs something out of the ordinary happened to
         std::map<RE::FormID, std::vector<std::string>>                 g_byId;  // noted by form ID: named when written
-        std::set<std::string, std::less<>>                             g_seen;  // NPCs that came into view this run
+        std::set<std::string, AnyCase>                             g_seen;  // NPCs that came into view this run
         thread_local std::string                                       t_current;  // the NPC NAM is working on, on this thread
 
         std::string KeyOf(const RE::TESForm* a_npc)
@@ -35,7 +46,8 @@ namespace NAM::Record
             return std::format("{:06X}:{}", file->IsLight() ? (id & 0xFFF) : (id & 0xFFFFFF), file->GetFilename());
         }
 
-        // Beside NAM.log's own sink: each line written while NAM works on an NPC joins its record.
+        // Beside NAM.log's own sink: each line written while NAM works on an NPC not met yet waits in its record. One
+        // already in NAM.log isn't written again with the record: a warning only makes the record a whole one.
         class Sink : public spdlog::sinks::base_sink<spdlog::details::null_mutex>
         {
         protected:
@@ -44,10 +56,11 @@ namespace NAM::Record
             void sink_it_(const spdlog::details::log_msg& a_msg) override
             {
                 if (!t_current.empty()) {
+                    const bool held = a_msg.level < spdlog::level::err && Held();
                     std::string line{ a_msg.payload.data(), a_msg.payload.size() };
                     if (a_msg.level >= spdlog::level::warn) line = (a_msg.level >= spdlog::level::err ? "ERROR: " : "WARNING: ") + line;
                     std::scoped_lock lock(g_lock);
-                    g_kept[t_current].push_back(std::move(line));
+                    if (held) g_kept[t_current].push_back(std::move(line));
                     if (a_msg.level >= spdlog::level::warn) g_unusual.insert(t_current);
                 }
             }
@@ -84,13 +97,13 @@ namespace NAM::Record
         // What NAM's Save wrote for each NPC (every file, and where it came from), from the list it keeps beside
         // NAM.log. It changes only when you Save, and the game uses a new Save only once restarted: read once.
         std::atomic_bool                                                  g_saveReady = false;
-        std::unordered_map<std::string, std::vector<std::string>>         g_saved;
+        std::map<std::string, std::vector<std::string>, AnyCase>          g_saved;
 
         // The record ids in NAM.log (for "same as before"), and the NPCs NAM.log says you opened. Read again, on their
         // own thread, when NAM.log was trimmed; until then a record is written whole.
         std::mutex                         g_logLock;
         std::unordered_set<std::string>    g_ids;
-        std::set<std::string, std::less<>> g_logOpened;
+        std::set<std::string, AnyCase> g_logOpened;
         std::uint64_t                      g_idsAt = ~0ull;  // NAM.log's trims when they were read
         bool                               g_scanning = false;
 
@@ -107,7 +120,7 @@ namespace NAM::Record
                     ids.insert(log.substr(i, 13));
                 }
             }
-            std::set<std::string, std::less<>> opened;
+            std::set<std::string, AnyCase> opened;
             static const std::regex            line{ R"(\] You opened .*? \(([0-9A-F]{6}:[^()]+)\)(?: \(#|: same as before))" };
             for (std::sregex_iterator it{ log.begin(), log.end(), line }, end; it != end; ++it) {
                 opened.insert((*it)[1].str());
@@ -149,9 +162,9 @@ namespace NAM::Record
 
         // The NPCs you opened in NAM: the small list NAM keeps beside NAM.log, and NAM.log's lines (read on their own
         // thread).
-        std::set<std::string, std::less<>> Opened()
+        std::set<std::string, AnyCase> Opened()
         {
-            std::set<std::string, std::less<>> opened;
+            std::set<std::string, AnyCase> opened;
             std::ifstream list(SavedFolder() / "Opened NPCs.txt");
             for (std::string line; std::getline(list, line);) {
                 if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -163,9 +176,9 @@ namespace NAM::Record
         }
 
         // What NAM's Save wrote for these NPCs: nothing until the list is read (checks wait for it: see Ready).
-        std::map<std::string, std::vector<std::string>, std::less<>> SavedFor(const std::set<std::string, std::less<>>& a_npcs)
+        std::map<std::string, std::vector<std::string>, AnyCase> SavedFor(const std::set<std::string, AnyCase>& a_npcs)
         {
-            std::map<std::string, std::vector<std::string>, std::less<>> found;
+            std::map<std::string, std::vector<std::string>, AnyCase> found;
             if (!g_saveReady) {
                 return found;
             }
@@ -247,6 +260,8 @@ namespace NAM::Record
 
     std::string Key(const RE::TESForm* a_npc) { return KeyOf(a_npc); }
 
+    bool Same(std::string_view a_key, std::string_view a_other) { return _stricmp(std::string(a_key).c_str(), std::string(a_other).c_str()) == 0; }
+
     std::vector<std::string> SaveDecisions(const RE::TESForm* a_npc)
     {
         std::vector<std::string> decided;
@@ -258,6 +273,25 @@ namespace NAM::Record
             if (const auto at = line.find(", decided: "); line.starts_with("Save, ") && at != std::string::npos) decided.push_back(line.substr(at + 11));
         }
         return decided;
+    }
+
+    std::string SaveFace(const RE::TESForm* a_npc)
+    {
+        const auto key = KeyOf(a_npc);
+        if (key.empty()) {
+            return {};
+        }
+        static constexpr std::string_view kFace = "Save, face from ";
+        for (const auto& line : SavedFor({ key })[key]) {
+            if (!line.starts_with(kFace)) continue;
+            // What Save writes after the mod's name.
+            auto end = std::string::npos;
+            for (const auto* after : { ", decided: ", ", drawn: ", ", body", ", for the game: ", ": from ", ": the game's own file", ": no installed mod has: ", ": no mod that's on has: " }) {
+                end = std::min(end, line.find(after, kFace.size()));
+            }
+            if (end != std::string::npos) return line.substr(kFace.size(), end - kFace.size());
+        }
+        return {};
     }
 
     std::map<std::string, std::string> SaveDrawn(const RE::TESForm* a_npc)
@@ -352,6 +386,8 @@ namespace NAM::Record
                 const auto end = rest.find(": ");
                 if (end == std::string_view::npos) continue;
                 source = std::string(rest.substr(5, end - 5));
+                // Save says when the mod is an add-on for the face; the mod is the same one.
+                if (source.starts_with("add-on ")) source.erase(0, 7);
                 rest = rest.substr(end + 2);
             } else if (rest.starts_with("the game's own file, left to it: ")) {
                 rest = rest.substr(33);
@@ -450,11 +486,11 @@ namespace NAM::Record
 
     bool Ready() { return g_saveReady; }
 
-    void Write(const RE::TESForm* a_npc, std::string_view a_when)
+    bool Write(const RE::TESForm* a_npc, std::string_view a_when, std::string_view a_shared)
     {
         const auto key = KeyOf(a_npc);
         if (key.empty()) {
-            return;
+            return false;
         }
         std::vector<std::string> lines;
         bool                     unusual = false;
@@ -471,14 +507,14 @@ namespace NAM::Record
             unusual = g_unusual.erase(key) > 0;
         }
         if (lines.empty()) {
-            return;
+            return false;
         }
         Hooks::Check(a_when);
         const bool  opened = Opened().contains(key);
         const auto* name = a_npc->GetName();
         if (!unusual && !opened) {
-            SKSE::log::info("In game, {} ({}) {}: nothing unusual.", name, key, a_when);
-            return;
+            SKSE::log::info("In game, {} ({}) {}: nothing unusual{}.", name, key, a_when, a_shared);
+            return false;
         }
         // Unusual and given its picked look: what Save wrote for it goes with its record (which file came from which
         // mod), as what's wrong may come from there. Not for one left as the game has it: its reason says it all.
@@ -497,11 +533,12 @@ namespace NAM::Record
         const auto why = unusual ? "something unusual" : "you opened it in NAM";
         if (Logged(id)) {
             SKSE::log::info("In game, {} ({}) {} ({}): same as before {}.", name, key, a_when, why, id);
-            return;
+            return true;
         }
         Remember(id);
         SKSE::log::info("In game, {} ({}) {} ({}) {}:", name, key, a_when, why, id);
         for (const auto& line : lines) SKSE::log::info("  {}", line);
+        return true;
     }
 
     void Group(std::string_view a_title, const std::vector<std::string>& a_lines, std::size_t a_count)

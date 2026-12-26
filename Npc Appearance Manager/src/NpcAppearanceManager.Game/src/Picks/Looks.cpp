@@ -8,6 +8,7 @@
 #include "Files/Redirect.h"
 #include "Log/Watch.h"
 #include "Picks/Forms.h"
+#include "Picks/KidBodies.h"
 
 #include <Windows.h>
 
@@ -51,7 +52,9 @@ namespace NAM::Looks
 
         // The game adds the race's head and mouth to an NPC whose record has none of its own (most vanilla NPCs),
         // so a list taken from such a record gets them too: they move the mouth and face when it talks.
-        std::vector<RE::BGSHeadPart*> WithRaceParts(std::vector<RE::BGSHeadPart*> a_parts, RE::TESRace* a_race, bool a_female)
+        // a_leftOut: the race's parts of those kinds that aren't added, as the list has one of its own.
+        std::vector<RE::BGSHeadPart*> WithRaceParts(std::vector<RE::BGSHeadPart*> a_parts, RE::TESRace* a_race, bool a_female,
+            std::vector<RE::BGSHeadPart*>* a_leftOut = nullptr)
         {
             const auto has = [&](HeadType a_type) {
                 return std::ranges::any_of(a_parts, [&](auto* p) {
@@ -65,10 +68,75 @@ namespace NAM::Looks
                 for (auto* part : *data->headParts) {
                     if (part && ((part->type == HeadType::kFace && !face) || (part->type == HeadType::kMisc && !misc))) {
                         a_parts.push_back(part);
+                    } else if (part && a_leftOut && (part->type == HeadType::kFace || part->type == HeadType::kMisc)) {
+                        a_leftOut->push_back(part);
                     }
                 }
             }
             return a_parts;
+        }
+
+        std::string LowerText(const char* a_text)
+        {
+            std::string text = a_text ? a_text : "";
+            std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return text;
+        }
+
+        // Whether the game makes the head from its parts' own meshes instead of the face file: it does when the file lacks a
+        // part the list gives. Only the first part listed of a kind an NPC has one of counts, and one without a mesh never does.
+        bool MadeFromParts(const Look& a_look)
+        {
+            if (a_look.faceShapes.empty()) {
+                return false;
+            }
+            std::set<std::string> inFile;
+            for (const auto& shape : a_look.faceShapes) inFile.insert(LowerText(shape.c_str()));
+            std::set<HeadType> seen;
+            for (auto* part : a_look.headParts) {
+                const auto type = part->type.get();
+                const bool several = type == HeadType::kMisc || type == HeadType::kScar;
+                if (!several && !seen.insert(type).second) continue;
+                const char* model = part->GetModel();
+                if (model && *model && !inFile.contains(LowerText(part->formEditorID.c_str()))) return true;
+            }
+            return false;
+        }
+
+        // Whether NAM, a mod or the game's archives have a head part's mesh.
+        bool HasMesh(const RE::BGSHeadPart* a_part)
+        {
+            auto path = LowerText(a_part->GetModel());
+            if (path.empty()) return false;
+            if (path.starts_with("data\\")) path = path.substr(5);
+            if (!path.starts_with("meshes\\")) path = "meshes\\" + path;
+            return !Files::Redirect::ServedFrom(path).empty() || RE::BSResourceNiBinaryStream(path).good();
+        }
+
+        // A mouth of the face mod's own without a mesh shows only when the game draws the face file. When it makes the head
+        // from separate parts, the NPC gets its race's mouth instead, as without NAM: otherwise it has no teeth. Done as the
+        // list is read, before the game shows anything, and files are looked for only for such a face.
+        void GiveRaceMouth(Look& a_look, std::string_view a_npc)
+        {
+            const auto own = std::ranges::find_if(a_look.headParts, [](auto* a_part) { return a_part->type == HeadType::kMisc && !a_part->flags.all(RE::BGSHeadPart::Flag::kIsExtraPart); });
+            if (own == a_look.headParts.end() || !MadeFromParts(a_look) || HasMesh(*own)) {
+                return;
+            }
+            auto*       race = a_look.race ? a_look.race : a_look.npc->race;
+            const bool  female = a_look.female ? *a_look.female : a_look.npc->IsFemale();
+            const auto* data = race ? race->faceRelatedData[female ? RE::SEX::kFemale : RE::SEX::kMale] : nullptr;
+            if (!data || !data->headParts) {
+                return;
+            }
+            for (auto* part : *data->headParts) {
+                if (part && part->type == HeadType::kMisc && HasMesh(part)) {
+                    Record::Note(a_npc, std::format("Gets its race's mouth {} ({:08X}): the game makes its head from separate parts, and its face mod's own mouth {} has no mesh ({}).",
+                        part->formEditorID.c_str(), part->GetFormID(), (*own)->formEditorID.c_str(), (*own)->GetModel()));
+                    *own = part;
+                    a_look.raceMouth = part;
+                    return;
+                }
+            }
         }
 
         // The game puts the parts attached to each head part (a hair's hairline, the lashes some eyes have) on the NPC
@@ -226,12 +294,32 @@ namespace NAM::Looks
                         if (auto* race = Forms::LookupAs<RE::TESRace>(*text)) look.bodyRaces.push_back(race);
                     }
                 }
+                // A face made for another race lists that one, there or not; a kid's body lists its own.
+                look.movedRace = !races->empty() && std::ranges::find(look.bodyRaces, npc->race) == look.bodyRaces.end();
             }
             look.hairColor = Form<RE::BGSColorForm>(*entry, "hair_color", lacking);
             look.headTexture = Form<RE::BGSTextureSet>(*entry, "head_texture", lacking);
             look.race = Form<RE::TESRace>(*entry, "race", lacking);
-            look.voice = Form<RE::BGSVoiceType>(*entry, "voice", lacking);
-            look.speaksAs = Form<RE::BGSVoiceType>(*entry, "speaks_as", lacking);
+            // One that isn't there would leave the kid without a body: it gets its race's skeleton then.
+            if (const auto path = (*entry)["skeleton"].value<std::string>()) {
+                if (RE::BSResourceNiBinaryStream(*path).good()) {
+                    look.skeleton = path->substr(_strnicmp(path->c_str(), "meshes\\", 7) == 0 ? 7 : 0);
+                } else {
+                    Record::Unusual(*listed, std::format("Gets its race's skeleton: {}, which its face was made with, isn't there.", *path));
+                }
+            }
+            // The outfit a kid's face was made for: a piece that isn't there is only left out.
+            if (const auto* pieces = (*entry)["outfit"].as_array()) {
+                for (const auto& piece : *pieces) {
+                    const auto text = piece.value<std::string>();
+                    if (auto* addon = text ? Forms::LookupAs<RE::TESObjectARMA>(*text) : nullptr) look.outfit.push_back(addon);
+                }
+            }
+            // A voice whose mod is off is only left out: the NPC keeps its own, and still gets its face.
+            std::vector<std::string> noVoice;
+            look.voice = Form<RE::BGSVoiceType>(*entry, "voice", noVoice);
+            look.speaksAs = Form<RE::BGSVoiceType>(*entry, "speaks_as", noVoice);
+            for (const auto& what : noVoice) Record::Unusual(*listed, std::format("Keeps its own voice: {} isn't in the game.", what));
             if (const auto value = (*entry)["height"].value<double>()) look.height = static_cast<float>(*value);
             if (const auto value = (*entry)["weight"].value<double>()) look.weight = static_cast<float>(*value);
             look.female = (*entry)["female"].value<bool>();
@@ -267,7 +355,7 @@ namespace NAM::Looks
                 if (const auto* faces = (*entry)["faces"].as_array()) {
                     for (const auto& face : *faces) {
                         if (const auto path = face.value<std::string>()) {
-                            Files::Redirect::Drop(*path);
+                            Files::Redirect::Drop(*path, lacking.front() + " isn't in the game");
                         }
                     }
                 }
@@ -280,6 +368,7 @@ namespace NAM::Looks
                 }
                 continue;
             }
+            GiveRaceMouth(look, *listed);
             Record::Note(*listed, "Gets its picked look.");
             looks.push_back(std::move(look));
         }
@@ -288,74 +377,47 @@ namespace NAM::Looks
         return looks;
     }
 
+    RE::TESRace* WearsAs(RE::TESRace* a_race) { return a_race && a_race->armorParentRace ? a_race->armorParentRace : a_race; }
+
+    bool IsFor(const RE::TESObjectARMA* a_piece, const RE::TESRace* a_race)
+    {
+        return a_race && (a_piece->race == a_race || std::ranges::find(a_piece->additionalRaces, a_race) != a_piece->additionalRaces.end());
+    }
+
+    bool Fits(const RE::TESObjectARMA* a_piece, RE::TESRace* a_race) { return IsFor(a_piece, WearsAs(a_race)); }
+
     namespace
     {
-        void CopyModel(RE::TESModelTextureSwap& a_to, const RE::TESModelTextureSwap& a_from)
-        {
-            a_to.SetModel(a_from.model.c_str());
-            a_to.textures = a_from.textures;
-            a_to.addons = a_from.addons;
-            a_to.numTextures = a_from.numTextures;
-            a_to.alternateTextures = a_from.alternateTextures;
-            a_to.numAlternateTextures = a_from.numAlternateTextures;
-        }
-
-        // A piece of a skin, as a new one of NAM's own: the same models and textures, for the same races.
         // Body pieces NAM made to fit an NPC's race -> the piece each was copied from (main thread only).
         std::unordered_map<const RE::TESForm*, const RE::TESForm*> g_copiedFrom;
 
-        RE::TESObjectARMA* CopyOf(RE::TESObjectARMA* a_piece)
-        {
-            auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::TESObjectARMA>();
-            auto* copy = factory ? factory->Create() : nullptr;
-            if (!copy) {
-                return nullptr;
-            }
-            copy->race = a_piece->race;
-            copy->bipedModelData = a_piece->bipedModelData;
-            copy->data = a_piece->data;
-            for (std::size_t sex = 0; sex < RE::SEXES::kTotal; ++sex) {
-                CopyModel(copy->bipedModels[sex], a_piece->bipedModels[sex]);
-                CopyModel(copy->bipedModel1stPersons[sex], a_piece->bipedModel1stPersons[sex]);
-                copy->skinTextures[sex] = a_piece->skinTextures[sex];
-                copy->skinTextureSwapLists[sex] = a_piece->skinTextureSwapLists[sex];
-            }
-            for (auto* other : a_piece->additionalRaces) {
-                copy->additionalRaces.push_back(other);
-            }
-            copy->footstepSet = a_piece->footstepSet;
-            copy->artObject = a_piece->artObject;
-            return copy;
-        }
-
         // The NPC shows the same skin pieces as the face's owner, whatever either's race: the pieces for the face's race
-        // (a_bodyRaces) and no others. A piece's own list of races says nothing here: a mod may have its body for a race
+        // (a_faceRace: the one it wears its pieces as, see Fits) and no others. A piece's own list of races says nothing here: a mod may have its body for a race
         // and leave out the hands and feet (Alva - High Poly Replacer's, for Dark Elves), and a skin lists pieces for
         // other races and creatures too (a child's, a horse's). PicksWriter.PiecesShown is the same rule, for NAM.log.
         // The NPC gets a skin of NAM's own for it, never the one it was made from: skins and their pieces are shared
         // (the game's own human skin lists the Argonian hands before the human ones, so making those fit Nords would give
         // every Nord Argonian hands). Made once for each skin and pair of races.
-        void FitBody(RE::TESNPC* a_npc, const std::vector<RE::TESRace*>& a_bodyRaces)
+        // A kid always gets one, with copies of every piece: their skin textures stay off clothes made for another body (see KidBodies).
+        void FitBody(RE::TESNPC* a_npc, RE::TESRace* a_faceRace)
         {
             auto* race = a_npc->race;
             auto* skin = a_npc->skin;
-            if (!skin || !race || a_bodyRaces.empty()) {
+            if (!skin || !race || !a_faceRace) {
                 return;
             }
-            static std::map<std::tuple<RE::TESObjectARMO*, RE::TESRace*, std::vector<RE::TESRace*>>, RE::TESObjectARMO*> fitted;  // main thread only
-            if (const auto it = fitted.find({ skin, race, a_bodyRaces }); it != fitted.end()) {
+            static std::map<std::tuple<RE::TESObjectARMO*, RE::TESRace*, RE::TESRace*>, RE::TESObjectARMO*> fitted;  // main thread only
+            if (const auto it = fitted.find({ skin, race, a_faceRace }); it != fitted.end()) {
                 a_npc->skin = it->second;
                 return;
             }
-            const auto fits = [](RE::TESObjectARMA* a_piece, RE::TESRace* a_race) {
-                return a_race && (a_piece->race == a_race || std::ranges::find(a_piece->additionalRaces, a_race) != a_piece->additionalRaces.end());
-            };
-            const auto onNpc = [&](RE::TESObjectARMA* a_piece) { return fits(a_piece, race) || fits(a_piece, race->armorParentRace); };
-            const auto onFace = [&](RE::TESObjectARMA* a_piece) { return std::ranges::any_of(a_bodyRaces, [&](auto* r) { return fits(a_piece, r); }); };
+            const auto onNpc = [&](RE::TESObjectARMA* a_piece) { return Fits(a_piece, race); };
+            const auto onFace = [&](RE::TESObjectARMA* a_piece) { return IsFor(a_piece, a_faceRace); };
             const auto& pieces = skin->armorAddons;
+            const bool  kid = race->IsChildRace();
             // Nothing for the face's race, or the NPC shows the same pieces already: the skin is right as it is.
             if (std::ranges::none_of(pieces, [&](auto* p) { return p && onFace(p); }) ||
-                std::ranges::all_of(pieces, [&](auto* p) { return !p || onFace(p) == onNpc(p); })) {
+                (!kid && std::ranges::all_of(pieces, [&](auto* p) { return !p || onFace(p) == onNpc(p); }))) {
                 return;
             }
             auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::TESObjectARMO>();
@@ -370,15 +432,19 @@ namespace NAM::Looks
                 if (!piece || !onFace(piece)) {
                     continue;
                 }
-                auto* copy = onNpc(piece) ? nullptr : CopyOf(piece);
+                const bool fits = onNpc(piece);
+                auto* copy = fits && !kid ? nullptr : Forms::CopyOf(piece);
                 if (copy) {
                     g_copiedFrom[copy] = piece;
-                    copy->additionalRaces.push_back(race);
+                    if (kid) KidBodies::KeepToItself(copy);
+                }
+                if (copy && !fits) {
+                    copy->additionalRaces.push_back(WearsAs(race));
                     SKSE::log::info("{:08X}: body piece {:08X} made to fit its race {:08X} (on a skin of its own).", a_npc->GetFormID(), piece->GetFormID(), race->GetFormID());
                 }
                 own->armorAddons.push_back(copy ? copy : piece);
             }
-            fitted[{ skin, race, a_bodyRaces }] = own;
+            fitted[{ skin, race, a_faceRace }] = own;
             g_copiedFrom[own] = skin;
             a_npc->skin = own;
         }
@@ -405,7 +471,7 @@ namespace NAM::Looks
         if (a_look.race) npc->race = a_look.race;
         if (a_look.skin) {
             npc->skin = a_look.skin;
-            FitBody(npc, a_look.bodyRaces);
+            FitBody(npc, a_look.bodyRaces.empty() ? nullptr : a_look.bodyRaces.back());
         }
         if (a_look.raceSkin) npc->skin = nullptr;
         // As when the face mod's plugin wins without NAM: the body another mod's plugin gives the NPC isn't used. Only the
@@ -461,6 +527,28 @@ namespace NAM::Looks
         return it != g_copiedFrom.end() ? it->second : a_piece;
     }
 
+    std::vector<RE::BGSHeadPart*> GivenParts(const Look& a_look)
+    {
+        auto* npc = a_look.npc;
+        return WithAttachedParts(WithRaceParts(a_look.headParts, a_look.race ? a_look.race : npc->race, a_look.female ? *a_look.female : npc->IsFemale()));
+    }
+
+    std::vector<RE::BGSHeadPart*> FromRace(const Look& a_look)
+    {
+        auto       given = GivenParts(a_look);
+        const auto listed = WithAttachedParts(a_look.headParts);
+        std::erase_if(given, [&](auto* a_part) { return std::ranges::find(listed, a_part) != listed.end(); });
+        return given;
+    }
+
+    std::vector<RE::BGSHeadPart*> LeftOut(const Look& a_look)
+    {
+        auto*                         npc = a_look.npc;
+        std::vector<RE::BGSHeadPart*> leftOut;
+        WithRaceParts(a_look.headParts, a_look.race ? a_look.race : npc->race, a_look.female ? *a_look.female : npc->IsFemale(), &leftOut);
+        return leftOut;
+    }
+
     std::vector<std::string> Changed(const Look& a_look)
     {
         auto*                    npc = a_look.npc;
@@ -503,7 +591,7 @@ namespace NAM::Looks
         if (a_look.headTexture) form("face texture", head ? head->faceDetails : nullptr, a_look.headTexture);
         if (a_look.setHeadParts) {
             // Both ways: a part it should have and doesn't, and one it has that NAM doesn't give (another mod's).
-            const auto gives = WithAttachedParts(WithRaceParts(a_look.headParts, a_look.race ? a_look.race : npc->race, a_look.female ? *a_look.female : npc->IsFemale()));
+            const auto gives = GivenParts(a_look);
             std::vector<RE::BGSHeadPart*> has;
             for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) {
                 if (npc->headParts[i]) has.push_back(npc->headParts[i]);

@@ -47,6 +47,7 @@ internal static class TextFinder
         {
             case Words w:
                 if (w.Raw.Length == 0) return [];
+                if (w.TemplatedParent is TickDropdown ticks) return [.. ticks.ShownFrom.SelectMany(s => KeysOf(s.Item1, s.Item2)).Distinct()];
                 // A text on a button, tick box, menu or in a list is given to it by what it's in.
                 var from = BindingOperations.GetBindingExpression(w, TextBlock.TextProperty);
                 if (w.TemplatedParent is FrameworkElement around && (from == null || string.IsNullOrEmpty(from.ParentBinding.Path?.Path) && from.ParentBinding.ConverterParameter == null))

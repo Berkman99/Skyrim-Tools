@@ -25,6 +25,8 @@
     <SolidColorBrush x:Key="TagFacesOnlyBrush" Color="#2E3D58" />
     <!-- Pick mods' toggles: teal "Use for its NPCs", red "Don't use for its NPCs"; white: the face the game shows now -->
     <SolidColorBrush x:Key="TealBrush" Color="#14C9A8" />
+    <SolidColorBrush x:Key="FaceFinderBrush" Color="#0085A3" />
+    <SolidColorBrush x:Key="OnFaceFinderBrush" Color="#001E26" />
     <SolidColorBrush x:Key="TealSoftBrush" Color="#0E3A32" />
     <SolidColorBrush x:Key="RedToggleBrush" Color="#FF5A5A" />
     <SolidColorBrush x:Key="GameShownBrush" Color="#FFFFFF" />
@@ -328,6 +330,7 @@
         <Setter Property="BorderThickness" Value="1" />
     </Style>
     <Style TargetType="ListBoxItem">
+        <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Padding" Value="6,4" />
@@ -353,10 +356,12 @@
 
     <!-- Combo boxes -->
     <Style x:Key="ComboToggle" TargetType="ToggleButton">
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
-                    <Border x:Name="Bd" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4">
+                    <Border x:Name="Bd" Background="{StaticResource SurfaceBrush}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="4">
                         <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0" Data="M 0 0 L 4 4 L 8 0"
                               Stroke="{StaticResource MutedTextBrush}" StrokeThickness="1.5" />
                     </Border>
@@ -392,7 +397,40 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <!-- A dropdown with tick boxes in it: amber border while something is unticked -->
+    <Style x:Key="DropdownTick" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+        <Setter Property="Margin" Value="8,4" />
+    </Style>
+    <Style TargetType="t:TickDropdown">
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="ItemContainerStyle" Value="{StaticResource DropdownTick}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="t:TickDropdown">
+                    <Grid>
+                        <ToggleButton x:Name="Toggle" Style="{StaticResource ComboToggle}"
+                                      IsChecked="{Binding IsOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" />
+                        <t:Words Text="{TemplateBinding Shown}" Margin="8,0,26,0" VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis" />
+                        <Popup x:Name="Drop" IsOpen="{Binding IsOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" StaysOpen="True"
+                               Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4"
+                                    MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" Padding="0,4" Margin="0,2,0,0">
+                                <ItemsPresenter />
+                            </Border>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsFiltering" Value="True">
+                            <Setter TargetName="Toggle" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style TargetType="ComboBoxItem">
+        <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
         <Setter Property="Template">
             <Setter.Value>
@@ -429,6 +467,7 @@
         </Setter>
     </Style>
     <Style TargetType="MenuItem">
+        <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
         <Setter Property="Template">
             <Setter.Value>
@@ -498,6 +537,56 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+    <!-- The "FF" tag's look -->
+    <ControlTemplate x:Key="FaceFinderLook" TargetType="Control">
+        <Viewbox>
+            <Grid Width="64" Height="42">
+                <!-- A soft shadow made of plain shapes: a real one is redrawn for every face while you scroll -->
+                <Border Margin="-2,1,-2,-4" Background="#1C000000" CornerRadius="13" />
+                <Border Margin="-1,1,-1,-2" Background="#30000000" CornerRadius="12" />
+                <Border Background="{TemplateBinding Background}" CornerRadius="11" />
+                <t:Words Text="{t:T 'Pick faces / FaceFinder tag'}" FontSize="25" FontWeight="SemiBold" Foreground="{TemplateBinding Foreground}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="FaceFinderSwitch" TargetType="ContentControl">
+        <!-- No style: NAM's buttons have a smallest width, wider than this one -->
+        <Button Style="{x:Null}" Command="{Binding ToggleFaceFinderCommand}" Focusable="False" Cursor="Hand" Template="{StaticResource FaceFinderLook}"
+                Background="{TemplateBinding Background}" Foreground="{TemplateBinding Foreground}" />
+    </ControlTemplate>
+    <!-- "FF" where it's only a label (bound to the tile): FaceFinder's mugshot shows. A click goes to the face under it. -->
+    <Style x:Key="FaceFinderLabel" TargetType="ContentControl">
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Background" Value="{StaticResource FaceFinderBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource OnFaceFinderBrush}" />
+        <Setter Property="ToolTip" Value="{t:T 'Pick faces / FaceFinder tag: label (tooltip)'}" />
+        <Setter Property="Template" Value="{StaticResource FaceFinderLook}" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding FaceFinder}" Value="None">
+                <Setter Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding FaceFinder}" Value="Off">
+                <Setter Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+    <!-- "FF" on the pages with faces to choose: a click switches the whole mod between FaceFinder's mugshots (in color) and the renderer's (dark). Only a label on a face of a mod you don't have. -->
+    <Style x:Key="FaceFinderTag" TargetType="ContentControl" BasedOn="{StaticResource FaceFinderLabel}">
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding FaceFinder}" Value="On">
+                <Setter Property="ToolTip" Value="{t:T 'Pick faces / FaceFinder tag: on (tooltip)'}" />
+                <Setter Property="Template" Value="{StaticResource FaceFinderSwitch}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding FaceFinder}" Value="Off">
+                <Setter Property="Visibility" Value="Visible" />
+                <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+                <Setter Property="ToolTip" Value="{t:T 'Pick faces / FaceFinder tag: off (tooltip)'}" />
+                <Setter Property="Template" Value="{StaticResource FaceFinderSwitch}" />
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
     <!-- A face tile's "In use" badge (bound to the tile): amber for a pick or a copy, teal for a "Use for its NPCs" mod's face, white for a copied one its own NPC has in game. -->
     <Style x:Key="InUseBadge" TargetType="ContentControl">

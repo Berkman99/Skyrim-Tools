@@ -17,6 +17,7 @@ internal static class NifCache
         public bool HasShapes { get; set; }
         public string[]? Shapes { get; set; }
         public string[]? Files { get; set; }
+        public string[]? Morphs { get; set; }
         public bool HasTint { get; set; }
         public int? Tint { get; set; }
         public bool HasHeadSkin { get; set; }
@@ -85,6 +86,10 @@ internal static class NifCache
         Get(nif, e => e.Files != null, e => new HashSet<string>(e.Files!, StringComparer.OrdinalIgnoreCase),
             (e, path) => e.Files = [.. NifTextures.Read(path)]) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The body shape files (.tri) a body mesh names, as BodySlide writes them in it.</summary>
+    public static string[] Morphs(PicksWriter.Source nif) =>
+        Get(nif, e => e.Morphs != null, e => e.Morphs, (_, _) => { }, (e, bytes) => e.Morphs = NifTextures.Morphs(bytes)) ?? [];
+
     /// <summary>The hair colour the mesh's hair is tinted with (null: none).</summary>
     public static System.Drawing.Color? HairTint(PicksWriter.Source nif) =>
         Get(nif, e => e.HasTint, e => e.Tint is { } argb ? System.Drawing.Color.FromArgb(argb) : (System.Drawing.Color?)null,
@@ -113,7 +118,8 @@ internal static class NifCache
     /// <summary>A name for the mesh as it is now, the same every Save until it changes (null: no such file).</summary>
     public static string? Stamp(PicksWriter.Source nif) => KeyOf(nif);
 
-    private static T? Get<T>(PicksWriter.Source nif, Func<Entry, bool> has, Func<Entry, T?> value, Action<Entry, string> read)
+    private static T? Get<T>(PicksWriter.Source nif, Func<Entry, bool> has, Func<Entry, T?> value, Action<Entry, string> read,
+        Action<Entry, byte[]>? readBytes = null)
     {
         var key = KeyOf(nif);
         lock (Lock)
@@ -125,7 +131,10 @@ internal static class NifCache
             }
         }
         var entry = new Entry();
-        var ok = nif.Read(path => { read(entry, path); return true; });
+        bool ok;
+        if (readBytes == null) ok = nif.Read(path => { read(entry, path); return true; });
+        else if (nif.Bytes() is { } bytes) { readBytes(entry, bytes); ok = true; }
+        else ok = false;
         if (!ok) return default; // the file isn't there: nothing to remember
         lock (Lock)
         {
@@ -137,6 +146,7 @@ internal static class NifCache
                     // Another read of the same mesh: keep what's known and add this.
                     if (entry.HasShapes) { known.Shapes = entry.Shapes; known.HasShapes = true; }
                     if (entry.Files != null) known.Files = entry.Files;
+                    if (entry.Morphs != null) known.Morphs = entry.Morphs;
                     if (entry.HasTint) { known.Tint = entry.Tint; known.HasTint = true; }
                     if (entry.HasSkinFiles) { known.SkinFiles = entry.SkinFiles; known.HasSkinFiles = true; }
                     if (entry.ShapeTints != null) known.ShapeTints = entry.ShapeTints;

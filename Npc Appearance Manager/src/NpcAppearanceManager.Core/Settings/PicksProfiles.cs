@@ -41,6 +41,7 @@ public static class PicksProfiles
         var copy = JsonSerializer.Deserialize<ProfileSelections>(JsonSerializer.Serialize(picks))!;
         copy.IgnoreKeyCase();
         copy.SavedPicks = null;
+        copy.NotUsed = [];
         return copy;
     }
 

@@ -30,17 +30,21 @@ namespace NAM::Voices
         REL::Relocation<bool (*)(RE::TESTopicInfo::TESResponse*, char*, RE::BGSVoiceType*, RE::TESTopic*, RE::TESTopicInfo*)> g_construct;
         constexpr std::size_t       kPathSize = 0x104;
 
-        // Lines a swapped NPC says that the new voice has no recording of: they play from the old voice's own file,
-        // so the mouth moves as always, and the game makes the sound with no volume. Each waits for its sound once.
-        struct Muted
-        {
-            std::uint32_t                         file = 0;
-            std::uint32_t                         dir = 0;
-            std::string                           path;
-            std::chrono::steady_clock::time_point when;
-        };
-        std::vector<Muted> g_muted;
-        std::mutex         g_mutedLock;
+        // Lines a swapped NPC says that the new voice has no recording of (the sound file, for that NPC only): they play from
+        // the old voice's own file, so the mouth moves as always, and the game makes the sound with no volume. Everyone with
+        // the old voice shares that file, so it's silent only while the NPC itself is the one the game plays it for.
+        std::unordered_map<const RE::TESNPC*, std::set<std::pair<std::uint32_t, std::uint32_t>>> g_silent;
+        std::mutex                                                                              g_silentLock;
+
+        // The swapped NPC the game is playing a line for right now, on this thread. The game does that in two places, both with
+        // the speaker at hand: a line said in talk, and one a script or console command makes an NPC say. The last arguments
+        // are only passed on, each as the whole slot it's in.
+        thread_local const RE::TESNPC* t_playing = nullptr;
+        using Slot = std::uint64_t;
+        using PlayLine = float (*)(RE::TESObjectREFR*, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot);
+        using SayLine = Slot (*)(RE::TESObjectREFR*, Slot, Slot, Slot, Slot, Slot, Slot, Slot);
+        PlayLine g_playLine = nullptr;
+        SayLine  g_sayLine = nullptr;
 
         using GetByFile = void (*)(RE::BSAudioManager*, RE::BSSoundHandle&, const RE::BSResource::ID&, std::uint32_t, std::uint32_t);
         GetByFile g_getByFile = nullptr;
@@ -101,19 +105,43 @@ namespace NAM::Voices
             return g_hasRecording[a_base] = has;
         }
 
-        // The old voice's file of a line, to be made with no volume when the game makes its sound.
-        void Mute(const std::string& a_base)
+        // The old voice's file of a line, made with no volume whenever this NPC says it.
+        void Silence(const RE::TESNPC* a_npc, const std::string& a_base)
         {
             RE::BSResource::ID id;
             const auto         path = a_base + ".wav";
             id.GenerateFromPath(path.c_str());
-            std::scoped_lock lock(g_mutedLock);
-            const auto       now = std::chrono::steady_clock::now();
-            std::erase_if(g_muted, [&](const Muted& a_muted) { return now - a_muted.when > std::chrono::seconds(30); });
-            g_muted.push_back({ id.file, id.dir, a_base, now });
+            std::scoped_lock lock(g_silentLock);
+            g_silent[a_npc].emplace(id.file, id.dir);
         }
 
-        // The game makes a sound from a file (a line's voice among them): a muted line's gets no volume before it plays.
+        // Says who a line is played for until it's over (one line can be played inside another).
+        struct Playing
+        {
+            explicit Playing(RE::TESObjectREFR* a_speaker) : before(t_playing)
+            {
+                auto* base = a_speaker ? a_speaker->GetBaseObject() : nullptr;
+                auto* npc = base ? base->As<RE::TESNPC>() : nullptr;
+                t_playing = npc && g_speaksAs.contains(npc) ? npc : nullptr;
+            }
+            ~Playing() { t_playing = before; }
+
+            const RE::TESNPC* before;
+        };
+
+        float HookPlayLine(RE::TESObjectREFR* a_speaker, Slot a_2, Slot a_3, Slot a_4, Slot a_5, Slot a_6, Slot a_7, Slot a_8, Slot a_9, Slot a_10, Slot a_11, Slot a_12, Slot a_13, Slot a_14)
+        {
+            const Playing playing(a_speaker);
+            return g_playLine(a_speaker, a_2, a_3, a_4, a_5, a_6, a_7, a_8, a_9, a_10, a_11, a_12, a_13, a_14);
+        }
+
+        Slot HookSayLine(RE::TESObjectREFR* a_speaker, Slot a_2, Slot a_3, Slot a_4, Slot a_5, Slot a_6, Slot a_7, Slot a_8)
+        {
+            const Playing playing(a_speaker);
+            return g_sayLine(a_speaker, a_2, a_3, a_4, a_5, a_6, a_7, a_8);
+        }
+
+        // The game makes a sound from a file (a line's voice among them): a line silent for the NPC saying it gets no volume before it plays.
         void HookGetByFile(RE::BSAudioManager* a_manager, RE::BSSoundHandle& a_handle, const RE::BSResource::ID& a_file, std::uint32_t a_flags, std::uint32_t a_priority)
         {
             // The first sound says when it starts and ends, so a crash in it shows in NAM.log.
@@ -128,18 +156,19 @@ namespace NAM::Voices
             if (call == 1) {
                 SKSE::log::info("Sound hook: first sound done.");
             }
-            std::scoped_lock lock(g_mutedLock);
-            if (g_muted.empty()) {
+            if (!t_playing) {
                 return;
             }
-            // Same file and folder; the extension is whichever the game found (.fuz, .xwm or .wav).
-            const auto it = std::ranges::find_if(g_muted, [&](const Muted& a_muted) { return a_muted.file == a_file.file && a_muted.dir == a_file.dir; });
-            if (it == g_muted.end()) {
-                return;
+            {
+                // Same file and folder; the extension is whichever the game found (.fuz, .xwm or .wav).
+                std::scoped_lock lock(g_silentLock);
+                const auto       it = g_silent.find(t_playing);
+                if (it == g_silent.end() || !it->second.contains({ a_file.file, a_file.dir })) {
+                    return;
+                }
             }
-            const bool muted = a_handle.SetVolume(0.0f);
-            if (!muted || FirstTime("muted " + it->path)) SKSE::log::info("muted {}: {}", it->path, muted ? "no sound" : "COULDN'T SET THE VOLUME");
-            g_muted.erase(it);
+            // The line itself is in NAM.log already (see HookConstruct).
+            if (!a_handle.SetVolume(0.0f)) SKSE::log::warn("{:08X}: a line its new voice has no recording of couldn't be made silent.", t_playing->GetFormID());
         }
 
         std::int64_t HookPopulate(std::int64_t a_1, RE::TESTopic* a_topic, RE::TESTopicInfo* a_info, RE::Character* a_speaker, RE::TESTopicInfo::TESResponse* a_response)
@@ -183,7 +212,7 @@ namespace NAM::Voices
                 strcpy_s(a_path, kPathSize, moved->c_str());
                 if (FirstTime(newBase)) SKSE::log::info("{:08X} says {:08X} in voice {}: {}", npc->GetFormID(), info, to, newBase);
             } else {
-                Mute(Base(a_path));
+                Silence(npc, Base(a_path));
                 if (FirstTime(newBase)) SKSE::log::info("{:08X} says {:08X} silently with its own mouth movements: the new voice has no recording ({}).", npc->GetFormID(), info, Base(a_path));
             }
             return true;
@@ -203,10 +232,16 @@ namespace NAM::Voices
         g_getByFile = reinterpret_cast<GetByFile>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(66402, 67664) }.address());
         Hooks::Watch("the game's dialogue line setup", Hooks::Kind::kFunctionStart, reinterpret_cast<const void*>(g_populate), reinterpret_cast<const void* const*>(&g_populate));
         Hooks::Watch("the game's sound file lookup", Hooks::Kind::kFunctionStart, reinterpret_cast<const void*>(g_getByFile), reinterpret_cast<const void* const*>(&g_getByFile));
+        g_playLine = reinterpret_cast<PlayLine>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(36541, 37542) }.address());
+        g_sayLine = reinterpret_cast<SayLine>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(36542, 37543) }.address());
+        Hooks::Watch("the game's playing of a line", Hooks::Kind::kFunctionStart, reinterpret_cast<const void*>(g_playLine), reinterpret_cast<const void* const*>(&g_playLine));
+        Hooks::Watch("the game's saying of a line for a script", Hooks::Kind::kFunctionStart, reinterpret_cast<const void*>(g_sayLine), reinterpret_cast<const void* const*>(&g_sayLine));
         DetourTransactionBegin();
         DetourUpdateThread(GetCurrentThread());
         DetourAttach(reinterpret_cast<PVOID*>(&g_populate), reinterpret_cast<PVOID>(&HookPopulate));
         DetourAttach(reinterpret_cast<PVOID*>(&g_getByFile), reinterpret_cast<PVOID>(&HookGetByFile));
+        DetourAttach(reinterpret_cast<PVOID*>(&g_playLine), reinterpret_cast<PVOID>(&HookPlayLine));
+        DetourAttach(reinterpret_cast<PVOID*>(&g_sayLine), reinterpret_cast<PVOID>(&HookSayLine));
         const auto result = DetourTransactionCommit();
         SKSE::log::info("Line sounds hooked (result {}).", result);
     }

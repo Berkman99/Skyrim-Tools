@@ -12,6 +12,7 @@ public partial class CopyFavoriteWindow : Window
         InitializeComponent();
         LiveText.Set(this, "Question", () => Question.Text = NamText.Get("Favorite copy window / Question", ("npc", target.DisplayName)));
         Face.Source = favorite.Tile.Image;
+        FaceFinderPlace.DataContext = favorite.Tile;
         FaceName.Text = favorite.Name;
         LiveText.Set(this, "From", () => FaceSource.Text = NamText.Get("Favorite copy window / From", ("mod", favorite.Source)));
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);

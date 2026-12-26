@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:t="clr-namespace:NpcAppearanceManager.App.Views"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{t:T 'Add-ons window / Add-ons (window title)'}" Width="520" SizeToContent="Height" MinWidth="380" MaxHeight="640"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResize" t:Remember.Window="Add-ons window"
         Background="{StaticResource WindowBrush}" Foreground="{StaticResource TextBrush}" FontFamily="Segoe UI" FontSize="13">
     <Window.Resources>
         <!-- One mod: tick it to use it with the face mod's faces -->
@@ -12,7 +12,7 @@
             </CheckBox>
         </DataTemplate>
     </Window.Resources>
-    <DockPanel Margin="20,18,20,16">
+    <DockPanel Margin="20,18,20,16" t:Remember.Page="Add-ons window" t:Remember.In="{x:Static t:ViewMemory.Shared}">
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
             <t:Words x:Name="Heading" Text="{t:T 'Add-ons window / Use these mods with your faces?'}" Style="{StaticResource Title}" />
             <t:Words x:Name="Explanation" Style="{StaticResource Muted}"
@@ -22,7 +22,7 @@
             <Button Content="{t:T 'Add-ons window / Cancel'}" IsCancel="True" Click="Cancel" />
             <Button x:Name="OkButton" Content="{t:T 'Add-ons window / Save'}" IsDefault="True" Style="{StaticResource PrimaryButton}" Padding="22,7" Margin="8,0,0,0" Click="Save" />
         </StackPanel>
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <ScrollViewer x:Name="FaceMods" VerticalScrollBarVisibility="Auto">
             <ItemsControl x:Name="Groups">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>

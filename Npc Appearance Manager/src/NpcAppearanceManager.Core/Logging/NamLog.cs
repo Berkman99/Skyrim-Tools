@@ -42,6 +42,17 @@ public static class NamLog
         }
     }
 
+    /// <summary>Lines wait again, until <see cref="UseFolder"/> (while NAM.log is moved). False: they already did.</summary>
+    internal static bool Hold()
+    {
+        lock (Lock)
+        {
+            var open = _file != null;
+            _file = null;
+            return open;
+        }
+    }
+
     /// <summary>For tests: as before a folder is known (lines wait).</summary>
     internal static void ForgetFolder()
     {
