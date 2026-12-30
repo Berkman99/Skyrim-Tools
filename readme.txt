@@ -1,1 +1,1 @@
-Berkman's simple tools for modding skyrim
+Berkman's simple tools for skyrim modding
