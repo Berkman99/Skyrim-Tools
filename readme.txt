@@ -1,1 +1,1 @@
-Berkman's simple skyrim modding tools
+NPC Appearance Manager for Skyrim
